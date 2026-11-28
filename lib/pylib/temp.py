@@ -7,15 +7,16 @@ import os
 from os.path import *
 
 import tempfile
+import io
 import shutil
 
-class TempFile(file):
+class TempFile(io.TextIOWrapper):
     def __init__(self, prefix='tmp', suffix=''):
         fd, path = tempfile.mkstemp(suffix, prefix)
-        os.close(fd)
         self.path = path
         self.pid = os.getpid()
-        file.__init__(self, path, "w")
+        io.TextIOWrapper.__init__(self, os.fdopen(fd, "wb"),
+                                  encoding="utf-8", errors="surrogateescape")
 
     def remove(self):
         """Close and delete the temp file.
@@ -26,7 +27,7 @@ class TempFile(file):
         so left temp files lingering in /tmp.
         """
         # sanity check in case we use fork somewhere
-        if self.pid != os.getpid():
+        if getattr(self, "pid", None) != os.getpid():
             return
 
         try:
@@ -51,7 +52,7 @@ class TempDir(str):
         return self
 
     def remove(self):
-        if exists(self):
+        if self.pid == os.getpid() and exists(self):
             shutil.rmtree(self)
 
     def __del__(self):

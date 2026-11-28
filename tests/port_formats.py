@@ -17,6 +17,8 @@ import passphrase
 import registry
 from pylib import executil
 from pylib.command import Command
+from pylib.temp import TempFile, TempDir
+from pylib.paths import Paths
 from pylib.stdtrap import getoutput
 
 FIXTURE = os.environ.get('TKLBAM_PORT_FIXTURE')
@@ -76,6 +78,38 @@ class Formats(unittest.TestCase):
             self.assertEqual(loaded[link].symlink, 'prefix\r-middle\u00a0')
             self.assertEqual(loaded[paths[0]].mtime, 1000)
             self.assertIn(paths[0], index.diff(loaded)[1])
+
+    def test_temp_file_and_directory(self):
+        tmp = TempFile('format-', '.txt')
+        path = tmp.path
+        self.assertTrue(os.path.basename(path).startswith('format-'))
+        print('café', file=tmp)
+        tmp.close()
+        with open(path, encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'café\n')
+        pid = os.fork()
+        if pid == 0:
+            tmp.remove()
+            os._exit(0)
+        self.assertEqual(os.waitpid(pid, 0)[1], 0)
+        self.assertTrue(os.path.exists(path))
+        tmp.remove(); tmp.remove()
+        self.assertFalse(os.path.exists(path))
+
+        directory = TempDir(prefix='profile-')
+        profile = Paths(directory)
+        self.assertEqual(str(profile), directory.path)
+        with TempFile() as index:
+            dirindex.create(index.path, [directory])
+            self.assertIn(directory.path, dirindex.DirIndex(index.path))
+        pid = os.fork()
+        if pid == 0:
+            directory.remove()
+            os._exit(0)
+        self.assertEqual(os.waitpid(pid, 0)[1], 0)
+        self.assertTrue(os.path.isdir(directory))
+        directory.remove(); directory.remove()
+        self.assertFalse(os.path.exists(directory))
 
     def test_pty_command(self):
         command = Command(['sh', '-c', 'printf "ready\\n"; exec sleep 30'], pty=True)
