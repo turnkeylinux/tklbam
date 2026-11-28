@@ -111,10 +111,10 @@ class Backup:
         paths += overrides
 
         changes = whatchanged(dirindex, paths)
-        changes.sort(lambda a,b: cmp(a.path, b.path))
+        changes.sort(key=lambda change: os.fsencode(change.path))
         changes.tofile(dest)
         olist = [ change.path for change in changes if change.OP == 'o' ]
-        with open(dest_olist, "w") as fob:
+        with open(dest_olist, "w", encoding="utf-8", errors="surrogateescape") as fob:
             fob.writelines((path + "\n" for path in olist))
 
         if self.verbose:
@@ -122,7 +122,7 @@ class Backup:
                 self._log("Save list of filesystem changes to %s:\n" % dest)
 
             actions = list(changes.deleted(optimized=False)) + list(changes.statfixes(optimized=False))
-            actions.sort(lambda a,b: cmp(a.args[0], b.args[0]))
+            actions.sort(key=lambda action: os.fsencode(action.args[0]))
 
             umask = os.umask(0)
             os.umask(umask)
@@ -130,7 +130,7 @@ class Backup:
             for action in actions:
                 if action.func is os.chmod:
                     path, mode = action.args
-                    default_mode = (0777 if isdir(path) else 0666) ^ umask
+                    default_mode = (0o777 if isdir(path) else 0o666) ^ umask
                     if default_mode == stat.S_IMODE(mode):
                         continue
                 elif action.func is os.lchown:
@@ -147,7 +147,7 @@ class Backup:
 
     def _create_extras(self, extras, profile, conf):
         os.mkdir(extras.path)
-        os.chmod(extras.path, 0700)
+        os.chmod(extras.path, 0o700)
 
         etc = str(extras.etc)
         os.mkdir(etc)
@@ -187,7 +187,7 @@ class Backup:
 
     def _log(self, s=""):
         if self.verbose:
-            print s
+            print(s)
 
     def __init__(self, profile, overrides,
                  skip_files=False, skip_packages=False, skip_database=False, resume=False, verbose=True, extras_root="/"):
@@ -241,8 +241,8 @@ class Backup:
             fpaths= _fpaths(extras_paths.path)
 
             if not skip_files:
-                with open(extras_paths.fsdelta_olist) as fob:
-                    fsdelta_olist = fob.read().splitlines()
+                with open(extras_paths.fsdelta_olist, "rb") as fob:
+                    fsdelta_olist = [os.fsdecode(path) for path in fob.read().splitlines()]
 
                 fpaths += _filter_deleted(fsdelta_olist)
 

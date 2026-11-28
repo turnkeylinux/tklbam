@@ -79,6 +79,7 @@ Exceptions::
 """
 
 import os
+import ast
 
 import base64
 from hashlib import sha256
@@ -86,7 +87,7 @@ import tempfile
 from datetime import datetime
 
 from pylib import executil
-from pycurl_wrapper import API as _API
+from py3curl_wrapper import API as _API
 from utils import AttrDict
 
 class Error(Exception):
@@ -97,9 +98,9 @@ class Error(Exception):
     def __str__(self):
         return self.description
 
-class APIError(Error, _API.Error):
+class APIError(Error, _API.APIError):
     def __init__(self, code, name, description):
-        _API.Error.__init__(self, code, name, description)
+        _API.APIError.__init__(self, code, name, description)
 
 class NotSubscribed(Error):
     DESC = """\
@@ -119,7 +120,16 @@ class API(_API):
     def request(self, method, url, attrs={}, headers={}):
         try:
             return _API.request(self, method, url, attrs, headers)
-        except self.Error, e:
+        except _API.APIError as e:
+            # py3curl-wrapper 2.1.2 splits str(bytes), retaining the Python
+            # bytes literal around a non-2xx response. Decode only that case.
+            if e.name.startswith(("b'", 'b"')):
+                try:
+                    body = ast.literal_eval(e.name + ':' + e.description)
+                    name, description = body.decode('utf-8', 'replace').split(':', 1)
+                    e = _API.APIError(e.code, name, description)
+                except (ValueError, SyntaxError, AttributeError):
+                    pass
             if e.name == "BackupRecord.NotFound":
                 raise InvalidBackupError(e.description)
 
@@ -193,7 +203,7 @@ class Credentials:
     def from_dict(cls, d):
 
         creds_types = dict((subcls.__name__.lower(), subcls)
-                           for subcls in cls.__dict__.values()
+                           for subcls in list(cls.__dict__.values())
                            if isinstance(subcls, type) and issubclass(subcls, BaseCredentials))
 
         creds_type = d.get('type')
@@ -294,7 +304,7 @@ class Backups:
         content = base64.urlsafe_b64decode(str(response['archive_content']))
 
         fd, archive_path = tempfile.mkstemp(prefix="archive.")
-        with os.fdopen(fd, "w") as fob:
+        with os.fdopen(fd, "wb") as fob:
             fob.write(content)
 
         return ProfileArchive(profile_id, archive_path, archive_timestamp)
@@ -327,7 +337,7 @@ class Backups:
 
     def list_backups(self):
         response = self._api('GET', 'records/')
-        return map(lambda r: BackupRecord(r), response)
+        return [BackupRecord(r) for r in response]
 
 class ProfileArchive:
     def __init__(self, profile_id, archive, timestamp):

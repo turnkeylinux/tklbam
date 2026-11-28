@@ -70,14 +70,14 @@ class Change:
         stat = property(stat)
 
         def fmt(self, *args):
-            return "\t".join([self.OP, self.path] + map(str, args))
+            return "\t".join([self.OP, self.path] + list(map(str, args)))
 
         def __str__(self):
             return self.fmt()
 
         @classmethod
         def fromline(cls, line):
-            args = line.rstrip().split('\t')
+            args = line.rstrip(' \t\n\r\v\f').split('\t')
             return cls(*args)
 
     class Deleted(Base):
@@ -118,8 +118,8 @@ class Change:
 
     @classmethod
     def parse(cls, line):
-        op2class = dict((val.OP, val) for val in cls.__dict__.values()
-                        if isinstance(val, types.ClassType))
+        op2class = dict((val.OP, val) for val in list(cls.__dict__.values())
+                        if isinstance(val, type))
         op = line[0]
         if op not in op2class:
             raise Error("illegal change line: " + line)
@@ -129,7 +129,7 @@ class Change:
 def mkdir(path):
     try:
         os.makedirs(path)
-    except OSError, e:
+    except OSError as e:
         if e.errno != errno.EEXIST:
             raise
 
@@ -178,9 +178,12 @@ class Changes(list):
     def fromfile(cls, f, paths=None):
 
         if f == '-':
-            lines = sys.stdin.readlines()
+            if hasattr(sys.stdin, 'buffer'):
+                lines = [os.fsdecode(line) for line in sys.stdin.buffer.readlines()]
+            else:
+                lines = sys.stdin.readlines()
         else:
-            with open(f) as fob:
+            with open(f, encoding="utf-8", errors="surrogateescape", newline="\n") as fob:
                 lines = fob.readlines()
 
         changes = [ Change.parse(line) for line in lines ]
@@ -193,7 +196,7 @@ class Changes(list):
         return cls(changes)
 
     def tofile(self, f):
-        with open(f, "w") as fob:
+        with open(f, "w", encoding="utf-8", errors="surrogateescape") as fob:
             fob.writelines((str(change) + "\n" for change in self))
 
     def deleted(self, optimized=True):

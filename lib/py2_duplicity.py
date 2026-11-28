@@ -58,7 +58,7 @@ def _write_aws_config(command=STSAGENT_COMMAND):
     finally:
         fob.close()
 
-    os.chmod(path, 0600)
+    os.chmod(path, 0o600)
     return path
 
 class Error(Exception):
@@ -131,7 +131,7 @@ class Duplicity:
         env['PASSPHRASE'] = passphrase
 
         if debug:
-            print """
+            print("""
   The --debug option has dropped you into an interactive shell in which you can
   explore the state of the system just before the above duplicity command is
   run, and/or execute it manually.
@@ -139,7 +139,7 @@ class Duplicity:
   For Duplicity usage info, options and storage backends, run "duplicity --help".
   To exit from the shell and continue running duplicity "exit 0".
   To exit from the shell and abort this session "exit 1".
-"""
+""")
 
             from pylib import executil
             shell = os.environ.get("SHELL", "/bin/bash")
@@ -240,7 +240,7 @@ class Target(AttrDict):
             del addr_split[2]
             address = "/".join(addr_split)
         elif is_s3:
-            print "ERROR: could not determine AWS region - this may cause failure"
+            print("ERROR: could not determine AWS region - this may cause failure")
         self.region = region
         self.address = address
         self.credentials = credentials
@@ -391,7 +391,7 @@ class Uploader(AttrDict):
             args += [ '--dry-run' ]
 
         if self.s3_parallel_uploads > 1:
-            s3_multipart_chunk_size = self.volsize / self.s3_parallel_uploads
+            s3_multipart_chunk_size = self.volsize // self.s3_parallel_uploads
             if s3_multipart_chunk_size < 5:
                 s3_multipart_chunk_size = 5
             # --s3-use-multiprocessing was removed in duplicity 2.0.0 ("Option

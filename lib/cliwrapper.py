@@ -11,7 +11,8 @@
 import os
 import re
 import sys
-import imp
+import importlib.machinery
+import importlib.util
 
 class _Commands(dict):
     @staticmethod
@@ -30,8 +31,12 @@ class _Commands(dict):
     @staticmethod
     def _get_internals_module(name, path):
         modname = "cmd_" + name.replace("-", "_")
-        args = imp.find_module(modname, path)
-        return imp.load_module(modname, *args)
+        spec = importlib.machinery.PathFinder.find_spec(modname, path)
+        if spec is None:
+            raise ImportError("cannot find command " + modname)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
 
     def __init__(self, path):
         for command in self._list_commands(path):
@@ -45,14 +50,14 @@ class CliWrapper:
     @classmethod
     def _usage(cls, commands, e=None, exitcode=1):
         if e:
-            print >> sys.stderr, "error: " + str(e)
+            print("error: " + str(e), file=sys.stderr)
 
-        print >> sys.stderr, "Usage: %s <command> [arguments]" % sys.argv[0]
-        print >> sys.stderr, cls.DESCRIPTION.strip()
+        print("Usage: %s <command> [arguments]" % sys.argv[0], file=sys.stderr)
+        print(cls.DESCRIPTION.strip(), file=sys.stderr)
 
-        print >> sys.stderr, "\nCommands: \n"
+        print("\nCommands: \n", file=sys.stderr)
 
-        command_names = commands.keys()
+        command_names = list(commands.keys())
         command_names.sort()
 
         maxlen = max([ len(name) for name in command_names ]) + 2
@@ -63,12 +68,12 @@ class CliWrapper:
 
         for command in cls.COMMANDS_USAGE_ORDER:
             if command == '':
-                print >> sys.stderr
+                print(file=sys.stderr)
             else:
-                print >> sys.stderr, tpl % (command, shortdesc(command))
+                print(tpl % (command, shortdesc(command)), file=sys.stderr)
 
         for command in set(commands.keys()) - set(cls.COMMANDS_USAGE_ORDER):
-                print >> sys.stderr, tpl % (command, shortdesc(command))
+                print(tpl % (command, shortdesc(command)), file=sys.stderr)
 
         sys.exit(exitcode)
 

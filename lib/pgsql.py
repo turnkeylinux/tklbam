@@ -13,7 +13,7 @@ import os
 from os.path import *
 
 import re
-import commands
+from pylib.executil import mkarg
 import shutil
 
 from pylib.executil import system, getoutput, getoutput_popen
@@ -27,7 +27,7 @@ class Error(Exception):
     pass
 
 def su(command):
-    return "su postgres -c" + commands.mkarg(command)
+    return "su postgres -c" + mkarg(command)
 
 def list_databases():
     for line in getoutput(su('psql -l')).splitlines():
@@ -55,7 +55,7 @@ def dumpdb(outdir, name, tlimits=[]):
 
     # A complete tar stream does not prove pg_dump exited successfully.
     # pipefail propagates failures from either stage without buffering the dump.
-    pipeline = su(pg_dump) + " | tar xvC" + commands.mkarg(path)
+    pipeline = su(pg_dump) + " | tar xvC" + mkarg(path)
     manifest = getoutput("bash", "-o", "pipefail", "-c", pipeline)
     with open(join(path, FNAME_MANIFEST), "w") as fob:
         fob.write(manifest + "\n")
@@ -80,7 +80,7 @@ def restoredb(dbdump, dbname, tlimits=[]):
             if sign:
                 command += " --table=" + table
         command += " | " + su("cd $HOME; psql")
-        system(command)
+        system("bash", "-o", "pipefail", "-c", command)
 
     finally:
         os.chdir(orig_cwd)
@@ -128,7 +128,7 @@ def cb_print(fh=None):
         fh = sys.stdout
 
     def func(val):
-        print >> fh, "database: " + val
+        print("database: " + val, file=fh)
 
     return func
 
@@ -141,7 +141,7 @@ def backup(outdir, limits=[], callback=None):
 
     try:
         pgsql2fs(outdir, limits, callback)
-    except Exception, e:
+    except Exception as e:
         if isdir(outdir):
             shutil.rmtree(outdir)
         raise Error("pgsql backup failed: " + str(e))
@@ -149,7 +149,7 @@ def backup(outdir, limits=[], callback=None):
 def restore(path, limits=[], callback=None):
     try:
         fs2pgsql(path, limits, callback=callback)
-    except Exception, e:
+    except Exception as e:
         raise Error("pgsql restore failed: " + str(e))
 
 class PgsqlService:

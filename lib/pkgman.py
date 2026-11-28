@@ -76,6 +76,7 @@ class AptCache(set):
         argv = ["apt-cache", "show"] + list(packages)
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output, _ = proc.communicate()
+        output = output.decode('utf-8', 'surrogateescape')
         status = proc.returncode
         if status not in (0, 100):
             raise self.Error("execution failed (%d): %s\n%s" % (status, " ".join(argv), output))

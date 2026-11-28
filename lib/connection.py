@@ -35,7 +35,7 @@ def hub_token():
     except ValueError:
         result = None
     token = result.get("credential") if isinstance(result, dict) else None
-    if not isinstance(token, basestring) or not BACKUP_TOKEN.match(token):
+    if not isinstance(token, str) or not BACKUP_TOKEN.match(token):
         raise hub.Error("The Hub returned an invalid backup credential.")
     return token
 
@@ -43,7 +43,7 @@ def hub_token():
 def daily_state(current, filename):
     try:
         return current._file_str(os.path.join(current.path, filename))
-    except IOError, e:
+    except IOError as e:
         if e.errno != errno.ENOENT:
             raise
         return None
@@ -90,7 +90,7 @@ def stock_cron_mode():
     try:
         with open(CRON_REFERENCE, "rb") as reference, open(DAILY_CRON, "rb") as cron:
             expected = reference.read()
-            if CRON_CAPABILITY in expected.splitlines() and cron.read() == expected:
+            if CRON_CAPABILITY.encode() in expected.splitlines() and cron.read() == expected:
                 return stat.S_IMODE(os.stat(DAILY_CRON).st_mode)
     except (IOError, OSError):
         pass

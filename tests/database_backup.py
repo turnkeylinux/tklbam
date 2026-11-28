@@ -6,6 +6,7 @@ import sys
 import tempfile
 import types
 import unittest
+import io
 
 sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', 'lib')))
@@ -13,8 +14,12 @@ sys.path.insert(0, os.path.abspath(
 import backup
 import mysql
 import pgsql
+import cliwrapper
+import restore
+from changes import Change, Changes
 from pylib import executil
 from utils import AttrDict
+from unittest.mock import patch
 
 
 class DatabaseBackupTest(unittest.TestCase):
@@ -33,7 +38,7 @@ class DatabaseBackupTest(unittest.TestCase):
 
     def patch(self, obj, name, value):
         self.originals.append((obj, name, obj.__dict__[name]))
-        if isinstance(obj, (type, types.ClassType)):
+        if isinstance(obj, type):
             value = staticmethod(value)
         setattr(obj, name, value)
 
@@ -142,11 +147,143 @@ class PgDumpPipelineTest(unittest.TestCase):
         path = os.path.join(bindir, 'tar')
         with open(path, 'w') as stream:
             stream.write('#!/bin/sh\nif [ "$1" = c ]; then exec /bin/tar "$@"; fi\nexit 9\n')
-        os.chmod(path, 0755)
+        os.chmod(path, 0o755)
         os.environ['PATH'] = bindir + os.pathsep + self.original_path
         with self.assertRaises(executil.ExecError):
             pgsql.dumpdb(self.output, 'example')
         self.assertFalse(os.path.exists(os.path.join(self.output, 'example', 'manifest.txt')))
+
+
+class ProcessBoundaryTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.path = os.environ['PATH']
+        os.environ['PATH'] = self.tmp + os.pathsep + self.path
+
+    def tearDown(self):
+        os.environ['PATH'] = self.path
+        shutil.rmtree(self.tmp)
+
+    def executable(self, name, body):
+        path = os.path.join(self.tmp, name)
+        with open(path, 'w') as f:
+            f.write('#!/bin/sh\n' + body + '\n')
+        os.chmod(path, 0o755)
+
+    def test_mysql_sql_roundtrip_preserves_non_ascii_bytes(self):
+        source = (b'CREATE DATABASE `example`;\nUSE `example`;\n'
+                  b'CREATE TABLE `items` (v text);\n'
+                  b"INSERT INTO `items` VALUES ('caf\xc3\xa9\x80');\n")
+        text = source.decode('utf-8', 'surrogateescape')
+        mysql.mysql2fs(io.StringIO(text), self.tmp)
+        output = io.StringIO()
+        mysql.fs2mysql(output, self.tmp)
+        self.assertIn(b'caf\xc3\xa9\x80', output.getvalue().encode('utf-8', 'surrogateescape'))
+
+    def test_mysql_service_retries_and_raises_last_error(self):
+        errors = [executil.ExecError('first', 1), executil.ExecError('second', 2)]
+        with patch.object(mysql.MysqlService, 'is_running', return_value=False), \
+             patch.object(mysql.executil, 'getoutput', side_effect=errors) as run:
+            with self.assertRaises(executil.ExecError) as raised:
+                mysql.MysqlService.start()
+        self.assertIs(raised.exception, errors[-1])
+        self.assertEqual(run.call_count, 2)
+
+    def test_mysql_database_init_matches_python2_print_spacing(self):
+        dbdir = os.path.join(self.tmp, 'example')
+        os.mkdir(dbdir)
+        init = os.path.join(dbdir, 'init')
+        for ending, expected in [('\n', '\n'), ('', ' '), (' ', '  '), ('\t', '\t'), ('\r', '\r')]:
+            with open(init, 'w', newline='') as f:
+                f.write('CREATE DATABASE `example`;' + ending)
+            # Retained dumps have an LF; preserve the original byte spelling
+            # when checking the other historic print cases as well.
+            reader = mysql.MyFS_Reader(self.tmp)
+            db = reader.Database(reader, 'example')
+            db.sql_init = 'CREATE DATABASE `example`;' + ending
+            result = io.StringIO()
+            db.tofile(result)
+            self.assertEqual(result.getvalue(), 'CREATE DATABASE `example`;' + expected + 'USE `example`;\n')
+
+    def test_overlay_lists_keep_unicode_line_separator_characters(self):
+        paths = ['/data/next\u0085name', '/data/next\u2028name', '/data/after']
+        path = os.path.join(self.tmp, 'overlay')
+        with open(path, 'wb') as f:
+            f.write((paths[0] + '\r\n' + paths[1] + '\r' + paths[2] + '\n').encode('utf-8'))
+        self.assertEqual(restore.Restore._get_fsdelta_olist(path), paths)
+        seen = []
+        def create_extras(self, extras, profile, conf):
+            os.mkdir(extras.path)
+            shutil.copy(path, extras.fsdelta_olist)
+        def filter_deleted(values):
+            seen.extend(values)
+            return []
+        profile = AttrDict(path=self.tmp, profile_id='test')
+        overrides = AttrDict(fs=[], mydb=[], pgdb=[])
+        with patch.object(backup.Backup, '_create_extras', create_extras), \
+             patch.object(backup, '_fpaths', return_value=[]), \
+             patch.object(backup, '_filter_deleted', side_effect=filter_deleted), \
+             patch('sys.stdout', new_callable=io.StringIO):
+            backup.Backup(profile, overrides, skip_packages=True, skip_database=True,
+                          verbose=True, extras_root=self.tmp)
+        self.assertEqual(seen, paths)
+
+    def test_mysql_dump_producer_failure_after_output(self):
+        self.executable('mysqldump', "printf 'CREATE DATABASE `example`;\\n'; exit 7")
+        stream = mysql.mysqldump()
+        self.assertIn('CREATE DATABASE', next(iter(stream)))
+        with self.assertRaisesRegex(mysql.Error, r'mysqldump error \(7\)'):
+            stream.close()
+
+    def test_mysql_restore_consumer_failure(self):
+        self.executable('mysql', 'cat >/dev/null; exit 9')
+        stream = mysql.mysql()
+        stream.write('SELECT 1;\n')
+        with self.assertRaisesRegex(mysql.Error, r'mysql error \(9\)'):
+            stream.close()
+
+    def test_postgresql_restore_middle_stage_failure(self):
+        dump = os.path.join(self.tmp, 'dump')
+        os.mkdir(dump)
+        with open(os.path.join(dump, 'manifest.txt'), 'w') as f:
+            f.write('toc.dat\n')
+        with open(os.path.join(dump, 'toc.dat'), 'w') as f:
+            f.write('fixture')
+        self.executable('pg_restore', 'cat >/dev/null; exit 8')
+        original = pgsql.su
+        pgsql.su = lambda command: 'cat >/dev/null' if command.startswith('cd ') else 'true'
+        try:
+            with self.assertRaises(executil.ExecError) as e:
+                pgsql.restoredb(dump, 'example')
+            self.assertEqual(e.exception.exitcode, 8)
+        finally:
+            pgsql.su = original
+
+    def test_command_loading_uses_explicit_directory(self):
+        commands = os.path.join(self.tmp, 'commands')
+        os.mkdir(commands)
+        with open(os.path.join(commands, 'cmd_example.py'), 'w') as f:
+            f.write('origin = "known"\n')
+        with open(os.path.join(self.tmp, 'cmd_example.py'), 'w') as f:
+            f.write('origin = "wrong"\n')
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(self.tmp)
+            self.assertEqual(cliwrapper._Commands([commands])['example'].origin, 'known')
+        finally:
+            os.chdir(old_cwd)
+
+    def test_changes_roundtrip_undecodable_filesystem_name(self):
+        path = '/fixture/' + os.fsdecode(b'bad-\x80')
+        output = os.path.join(self.tmp, 'changes')
+        Changes([Change.Deleted(path)]).tofile(output)
+        self.assertEqual(Changes.fromfile(output)[0].path, path)
+
+    def test_changes_preserve_nbsp_and_embedded_carriage_return(self):
+        paths = ['/fixture/name\u00a0', '/fixture/carriage\rreturn']
+        output = os.path.join(self.tmp, 'changes')
+        Changes([Change.Deleted(path) for path in paths]).tofile(output)
+        self.assertEqual([change.path for change in Changes.fromfile(output)], paths)
 
 
 if __name__ == '__main__':

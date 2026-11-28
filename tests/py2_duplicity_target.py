@@ -5,7 +5,7 @@ import sys
 import unittest
 
 try:
-    from cStringIO import StringIO
+    from io import StringIO
 except ImportError:
     from io import StringIO
 
@@ -14,6 +14,9 @@ sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "lib")))
 
 from py2_duplicity import Target
+import py2_duplicity as duplicity
+from unittest.mock import patch
+from types import SimpleNamespace
 
 
 class TargetTest(unittest.TestCase):
@@ -55,6 +58,53 @@ class TargetTest(unittest.TestCase):
                 "ssh://backup.example/path",
                 "ftp://backup.example/path"):
             self.assert_target(address, "", address)
+
+
+class DuplicityProcessTest(unittest.TestCase):
+    def test_role_config_cleanup_on_failure(self):
+        seen = {}
+
+        class Child:
+            def __init__(self, command, env):
+                seen.update(env)
+                self.path = env['AWS_CONFIG_FILE']
+                with open(self.path) as f:
+                    assert 'credential_process = /usr/bin/tklbam-internal stsagent --json' in f.read()
+                assert os.stat(self.path).st_mode & 0o777 == 0o600
+                assert all(name not in env for name in ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN'))
+
+            def wait(self):
+                assert os.path.exists(self.path)
+                return 7
+
+        with patch.dict(os.environ, {'AWS_ACCESS_KEY_ID': 'old', 'AWS_SECRET_ACCESS_KEY': 'old',
+                                     'AWS_SESSION_TOKEN': 'old', 'UNRELATED_FIXTURE': 'kept'}), \
+             patch.object(duplicity, 'Popen', Child), patch.object(duplicity, 'iamroot', return_value=False):
+            with self.assertRaises(duplicity.Error) as error:
+                duplicity.Duplicity('backup', '/source', 'file:///target').run(
+                    'synthetic-passphrase', SimpleNamespace(type='iamrole'))
+        self.assertIn('exitcode (7)', str(error.exception))
+        self.assertNotIn('synthetic-passphrase', str(error.exception))
+        self.assertEqual(seen['UNRELATED_FIXTURE'], 'kept')
+        self.assertFalse(os.path.exists(seen['AWS_CONFIG_FILE']))
+
+    def test_static_credentials_and_unrelated_environment(self):
+        seen = {}
+
+        class Child:
+            def __init__(self, command, env):
+                seen.update(env)
+
+            def wait(self):
+                return 0
+
+        creds = SimpleNamespace(type='iamuser', accesskey='access', secretkey='secret', sessiontoken='token')
+        with patch.dict(os.environ, {'UNRELATED_FIXTURE': 'kept'}), \
+             patch.object(duplicity, 'Popen', Child), patch.object(duplicity, 'iamroot', return_value=False):
+            duplicity.Duplicity('backup', '/source', 'file:///target').run('pass', creds)
+        self.assertEqual((seen['AWS_ACCESS_KEY_ID'], seen['AWS_SECRET_ACCESS_KEY'],
+                          seen['X_AMZ_SECURITY_TOKEN'], seen['UNRELATED_FIXTURE']),
+                         ('access', 'secret', 'token', 'kept'))
 
 
 if __name__ == "__main__":

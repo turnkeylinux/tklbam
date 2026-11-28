@@ -23,7 +23,7 @@ class APIKey:
         padded = "A" * (20 - len(apikey)) + apikey
         try:
             uid, secret = struct.unpack("!L8s", base64.b32decode(padded + "=" * 4))
-        except TypeError:
+        except (TypeError, ValueError):
             raise Error("Invalid characters in API-KEY")
 
         self.uid = uid
@@ -34,21 +34,24 @@ class APIKey:
         if secret is None:
             secret = os.urandom(8)
         else:
-            secret = sha(secret).digest()[:8]
+            secret = sha(secret.encode('utf-8') if isinstance(secret, str) else secret).digest()[:8]
 
         packed = struct.pack("!L8s", uid, secret)
-        encoded = base64.b32encode(packed).lstrip("A").rstrip("=")
+        encoded = base64.b32encode(packed).decode("ascii").lstrip("A").rstrip("=")
 
         return cls(encoded)
 
     def subkey(self, namespace):
-        return self.generate(self.uid, namespace + self.secret)
+        secret = self.secret
+        if isinstance(secret, str):
+            secret = secret.encode('utf-8', 'surrogateescape')
+        return self.generate(self.uid, namespace.encode('utf-8') + secret)
 
     def __str__(self):
         return self.encoded
 
     def __repr__(self):
-        return "APIKey(%s)" % `str(self)`
+        return "APIKey(%s)" % repr(str(self))
 
     def __eq__(self, other):
         return self.encoded == other.encoded
@@ -65,15 +68,12 @@ class DummyUser(AttrDict):
         self.backups_max = 0
 
     def subscribe(self):
-        accesskey = base64.b64encode(sha("%d" % self.uid).digest())[:20]
-        secretkey = base64.b64encode(os.urandom(30))[:40]
-        producttoken = "{ProductToken}" + base64.b64encode("\x00" + os.urandom(2) + "AppTkn" + os.urandom(224))
-        usertoken = "{UserToken}" + base64.b64encode("\x00" + os.urandom(2) + "UserTkn" + os.urandom(288))
+        accesskey = base64.b64encode(sha(("%d" % self.uid).encode("ascii")).digest())[:20].decode("ascii")
+        secretkey = base64.b64encode(os.urandom(30))[:40].decode("ascii")
+        producttoken = "{ProductToken}" + base64.b64encode(b"\x00" + os.urandom(2) + b"AppTkn" + os.urandom(224)).decode("ascii")
+        usertoken = "{UserToken}" + base64.b64encode(b"\x00" + os.urandom(2) + b"UserTkn" + os.urandom(288)).decode("ascii")
 
-        self.credentials = Credentials({'accesskey': accesskey,
-                                        'secretkey': secretkey,
-                                        'producttoken': producttoken,
-                                        'usertoken': usertoken})
+        self.credentials = Credentials.DevPay(accesskey, secretkey, usertoken, producttoken)
 
     def unsubscribe(self):
         self.credentials = None
@@ -138,7 +138,7 @@ def _parse_duplicity_sessions(path):
         else:
             sessions[df.timestamp].size += fsize
 
-    return sessions.values()
+    return list(sessions.values())
 
 class DummyBackupRecord(AttrDict):
     # backup_id, address
@@ -173,7 +173,7 @@ class _DummyDB(AttrDict):
 
     @staticmethod
     def _save(path, obj):
-        with open(path, "w") as fob:
+        with open(path, "wb") as fob:
             pickle.dump(obj, fob)
 
     @staticmethod
@@ -182,8 +182,8 @@ class _DummyDB(AttrDict):
             return default
 
         try:
-            with open(path) as fob:
-                return pickle.load(fob)
+            with open(path, "rb") as fob:
+                return pickle.load(fob, encoding="utf-8", errors="surrogateescape")
         except:
             return default
 
@@ -319,7 +319,7 @@ class Backups:
     def new_backup_record(self, key, profile_id, server_id=None):
         # in the real implementation the hub would create a bucket not a dir...
         # the real implementation would have to make sure this is unique
-        path = "/var/tmp/duplicity/" + base64.b32encode(os.urandom(10))
+        path = "/var/tmp/duplicity/" + base64.b32encode(os.urandom(10)).decode("ascii")
         os.makedirs(path)
         address = "file://" + path
 
@@ -337,16 +337,14 @@ class Backups:
         return self.user.backups[backup_id]
 
     def list_backups(self):
-        backups = self.user.backups.values()
-        return sorted(self.user.backups.values(),
-                      lambda a,b: cmp(int(a.backup_id), int(b.backup_id)))
+        return sorted(self.user.backups.values(), key=lambda backup: int(backup.backup_id))
 
     def updated_backup(self, address):
         # In the real implementation this should add a task which queries S3
         # with the user's credentials and updates the Hub database (e.g., size,
         # data on backup sessions, etc.)
 
-        for backup in self.user.backups.values():
+        for backup in list(self.user.backups.values()):
             if address == backup.address:
                 backup.update()
                 dummydb.save()

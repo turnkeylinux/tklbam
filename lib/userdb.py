@@ -48,7 +48,7 @@ class Base(OrderedDict):
                     break
 
             else:
-                names = db.keys()
+                names = list(db.keys())
                 if not names:
                     return # empty db, nothing we can do.
 
@@ -82,8 +82,8 @@ class Base(OrderedDict):
             OrderedDict.__init__(self, arg)
 
     def __str__(self):
-        ents = self.values()
-        ents.sort(lambda a,b: cmp(a.id, b.id))
+        ents = list(self.values())
+        ents.sort(key=lambda ent: ent.id)
 
         return "\n".join([ ':'.join(ent) for ent in ents ]) + "\n"
 
@@ -186,29 +186,11 @@ class Base(OrderedDict):
 
             merge_entry(name)
 
-        def aliased_sort(a, b):
-            # sorting order:
-
-            # 1) common entry with common uid first
-            # 2) common entry without common uid
-            # 3) uncommon entry
-
-            a_has_common_uid = a in db_new and db_new[a].id == db_old[a].id
-            b_has_common_uid = b in db_new and db_new[b].id == db_old[b].id
-
-            comparison = cmp(b_has_common_uid, a_has_common_uid)
-            if comparison != 0:
-                return comparison
-
-            # if we're here, neither a or b has a common uid
-            # check if a or b are common to both db_old and db_new
-
-            a_is_common = a in db_old and a in db_new
-            b_is_common = b in db_old and b in db_new
-
-            return cmp(b_is_common, a_is_common)
-
-        aliased.sort(aliased_sort)
+        # Common entries retaining their ID take precedence, followed by
+        # other common entries and then entries unique to the old database.
+        aliased.sort(key=lambda name: (
+            name in db_new and db_new[name].id == db_old[name].id,
+            name in db_new), reverse=True)
 
         def get_merged_alias_id(name):
 

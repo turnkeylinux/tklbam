@@ -15,6 +15,7 @@ from os.path import *
 
 import signal
 import time
+import tempfile
 
 import re
 from pylib.paths import Paths as _Paths
@@ -49,35 +50,56 @@ def _mysql_opts(opts=[], defaults_file=None, **conf):
     if defaults_file:
         opts.insert(0, "defaults-file=" + defaults_file)
 
-    for opt, val in conf.items():
+    for opt, val in list(conf.items()):
         opts.append(opt.replace("_", "-") + "=" + val)
 
     return " ".join([ "--" + opt for opt in opts ])
 
+class _ProcessStream:
+    def __init__(self, command, writing=False):
+        self.errors = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="surrogateescape")
+        self.process = Popen(command, shell=True, stdin=PIPE if writing else None,
+                             stdout=None if writing else PIPE, stderr=self.errors,
+                             text=True, encoding="utf-8", errors="surrogateescape")
+        self.stream = self.process.stdin if writing else self.process.stdout
+        self.command = "mysql" if writing else "mysqldump"
+        self.closed = False
+
+    def __iter__(self):
+        return iter(self.stream)
+
+    def write(self, data):
+        return self.stream.write(data)
+
+    def flush(self):
+        return self.stream.flush()
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            try:
+                self.stream.close()
+            except BrokenPipeError:
+                pass
+            status = self.process.wait()
+            self.errors.seek(0)
+            detail = self.errors.read().strip()
+            if status:
+                raise Error("%s error (%d): %s" % (self.command, status, detail))
+        finally:
+            self.errors.close()
+
+
 def mysqldump(**conf):
-    opts = [ "all-databases", "skip-extended-insert", "single-transaction",
-             "compact", "quick" ]
+    opts = ["all-databases", "skip-extended-insert", "single-transaction",
+            "compact", "quick"]
+    return _ProcessStream("mysqldump " + _mysql_opts(opts, **conf))
 
-    command = "mysqldump " + _mysql_opts(opts, **conf)
-    popen = Popen(command, shell=True, stderr=PIPE, stdout=PIPE)
-
-    firstline = popen.stdout.readline()
-    if not firstline:
-        returncode = popen.wait()
-        raise Error("mysqldump error (%d): %s" % (returncode, popen.stderr.read()))
-
-    return popen.stdout
 
 def mysql(**conf):
-    command = "mysql " + _mysql_opts(**conf)
-
-    popen = Popen(command, shell=True, stdin=PIPE, stderr=PIPE, stdout=PIPE)
-    popen.stdin.close()
-    returncode = popen.wait()
-    if returncode != 0:
-        raise Error("mysql error (%d): %s" % (returncode, popen.stderr.read()))
-
-    return os.popen(command, "w")
+    return _ProcessStream("mysql " + _mysql_opts(**conf), writing=True)
 
 class MyFS:
     class Database:
@@ -99,7 +121,7 @@ def _match_name(sql):
 
 def _parse_statements(fh, delimiter=';'):
     statement = ""
-    for line in fh.xreadlines():
+    for line in fh:
         if line.startswith("--"):
             continue
         if not line.strip():
@@ -126,18 +148,18 @@ class MyFS_Writer(MyFS):
             if not exists(self.paths):
                 os.mkdir(self.paths)
 
-            with open(self.paths.init, "w") as fob:
+            with open(self.paths.init, "w", encoding="utf-8", errors="surrogateescape") as fob:
                 fob.write(sql + "\n")
             self.name = name
 
         def add_view_pre(self, name, sql):
             view = self.View(self.paths.views, name)
-            with open(view.paths.pre, "w") as fob:
+            with open(view.paths.pre, "w", encoding="utf-8", errors="surrogateescape") as fob:
                 fob.write(sql + "\n")
 
         def add_view_post(self, name, sql):
             view = self.View(self.paths.views, name)
-            with open(view.paths.post, "w") as fob:
+            with open(view.paths.post, "w", encoding="utf-8", errors="surrogateescape") as fob:
                 fob.write(sql + "\n")
 
     class Table(MyFS.Table):
@@ -146,25 +168,25 @@ class MyFS_Writer(MyFS):
             if not exists(self.paths):
                 os.makedirs(self.paths)
 
-            with open(self.paths.init, "w") as fob:
+            with open(self.paths.init, "w", encoding="utf-8", errors="surrogateescape") as fob:
                 fob.write(sql + "\n")
             if exists(self.paths.triggers):
                 os.remove(self.paths.triggers)
 
-            self.rows_fh = open(self.paths.rows, "w")
+            self.rows_fh = open(self.paths.rows, "w", encoding="utf-8", errors="surrogateescape")
             self.name = name
             self.database = database
 
         def add_row(self, sql):
-            print >> self.rows_fh, re.sub(r'.*?VALUES \((.*)\);', '\\1', sql)
+            print(re.sub(r'.*?VALUES \((.*)\);', '\\1', sql), file=self.rows_fh)
             self.rows_fh.flush()
 
         def close(self):
             self.rows_fh.close()
 
         def add_trigger(self, sql):
-            with open(self.paths.triggers, "a") as fob:
-                print >> fob, sql + "\n"
+            with open(self.paths.triggers, "a", encoding="utf-8", errors="surrogateescape") as fob:
+                print(sql + "\n", file=fob)
 
     def __init__(self, outdir, limits=[]):
         self.limits = DBLimits(limits)
@@ -307,7 +329,7 @@ $sql
             def pre(self):
                 if not exists(self.paths.pre):
                     return
-                with open(self.paths.pre) as fob:
+                with open(self.paths.pre, encoding="utf-8", errors="surrogateescape") as fob:
                     sql = fob.read().strip()
                 return Template(self.TPL_PRE).substitute(name=self.name, sql=sql)
             pre = property(pre)
@@ -315,20 +337,20 @@ $sql
             def post(self):
                 if not exists(self.paths.post):
                     return
-                with open(self.paths.post) as fob:
+                with open(self.paths.post, encoding="utf-8", errors="surrogateescape") as fob:
                     sql = fob.read().strip()
                 return Template(self.TPL_POST).substitute(name=self.name, sql=sql)
             post = property(post)
 
         def __init__(self, myfs, fname):
             self.paths = self.Paths(join(myfs.path, fname))
-            with open(self.paths.init) as fob:
+            with open(self.paths.init, encoding="utf-8", errors="surrogateescape") as fob:
                 self.sql_init = fob.read()
             self.name = _match_name(self.sql_init)
             self.myfs = myfs
 
         def __repr__(self):
-            return "Database(%s)" % `self.paths.path`
+            return "Database(%s)" % repr(self.paths.path)
 
         def tables(self):
             if not exists(self.paths.tables):
@@ -358,9 +380,11 @@ $sql
                 callback(self)
 
             if self.myfs.add_drop_database and self.name != 'mysql':
-                print >> fh, "/*!40000 DROP DATABASE IF EXISTS `%s`*/;" % self.name
-            print >> fh, self.sql_init,
-            print >> fh, "USE `%s`;" % self.name
+                print("/*!40000 DROP DATABASE IF EXISTS `%s`*/;" % self.name, file=fh)
+            fh.write(self.sql_init)
+            if not self.sql_init or self.sql_init[-1] not in '\t\n\r\v\f':
+                fh.write(' ')
+            print("USE `%s`;" % self.name, file=fh)
 
             for table in self.tables:
                 if callback:
@@ -369,7 +393,7 @@ $sql
 
             for view in self.views:
                 if view.pre:
-                    print >> fh, "\n" + view.pre
+                    print("\n" + view.pre, file=fh)
 
             fh.flush()
 
@@ -412,17 +436,17 @@ DELIMITER ;
 
         def __init__(self, database, fname):
             self.paths = self.Paths(join(database.paths.tables, fname))
-            with open(self.paths.init) as fob:
+            with open(self.paths.init, encoding="utf-8", errors="surrogateescape") as fob:
                 self.sql_init = fob.read()
             self.name = _match_name(self.sql_init)
             self.database = database
 
         def __repr__(self):
-            return "Table(%s)" % `self.paths.path`
+            return "Table(%s)" % repr(self.paths.path)
 
         def rows(self):
-            with open(self.paths.rows) as fob:
-                for line in fob.xreadlines():
+            with open(self.paths.rows, encoding="utf-8", errors="surrogateescape") as fob:
+                for line in fob:
                     yield line.strip()
 
         def has_rows(self):
@@ -435,7 +459,7 @@ DELIMITER ;
         def triggers(self):
             if not exists(self.paths.triggers):
                 return []
-            with open(self.paths.triggers) as fob:
+            with open(self.paths.triggers, encoding="utf-8", errors="surrogateescape") as fob:
                 return list(_parse_statements(fob, ';;'))
         triggers = property(triggers)
 
@@ -446,18 +470,18 @@ DELIMITER ;
             is_log_table = (self.database.name == "mysql" and self.name in ('general_log', 'slow_log'))
 
             if not is_log_table:
-                print >> fh, "DROP TABLE IF EXISTS `%s`;" % self.name
+                print("DROP TABLE IF EXISTS `%s`;" % self.name, file=fh)
 
-            print >> fh, Template(self.TPL_CREATE).substitute(init=self.sql_init)
+            print(Template(self.TPL_CREATE).substitute(init=self.sql_init), file=fh)
 
             if self.has_rows():
                 if not is_log_table:
-                    print >> fh, Template(self.TPL_INSERT_PRE).substitute(name=self.name).strip()
+                    print(Template(self.TPL_INSERT_PRE).substitute(name=self.name).strip(), file=fh)
 
                 insert_prefix = "INSERT INTO `%s` VALUES " % self.name
                 if skip_extended_insert:
                     for  row in self.rows:
-                        print >> fh, insert_prefix + "(%s);" % row
+                        print(insert_prefix + "(%s);" % row, file=fh)
 
                 else:
                     rows = ( "(%s)" % row for row in self.rows )
@@ -471,16 +495,16 @@ DELIMITER ;
                         fh.write("\n")
 
                     if index is not None:
-                        print >> fh, "\n-- CHUNKS: %d\n" % (index + 1)
+                        print("\n-- CHUNKS: %d\n" % (index + 1), file=fh)
 
                 if not is_log_table:
-                    print >> fh, Template(self.TPL_INSERT_POST).substitute(name=self.name)
+                    print(Template(self.TPL_INSERT_POST).substitute(name=self.name), file=fh)
 
             if self.triggers:
-                print >> fh, self.TPL_TRIGGERS_PRE.strip()
+                print(self.TPL_TRIGGERS_PRE.strip(), file=fh)
                 for trigger in self.triggers:
-                    print >> fh, trigger
-                print >> fh, self.TPL_TRIGGERS_POST
+                    print(trigger, file=fh)
+                print(self.TPL_TRIGGERS_POST, file=fh)
             fh.flush()
 
     PRE = """\
@@ -527,7 +551,7 @@ DELIMITER ;
                 yield database
 
     def tofile(self, fh, callback=None):
-        print >> fh, self.PRE
+        print(self.PRE, file=fh)
 
         for database in self:
             database.tofile(fh, callback)
@@ -537,11 +561,11 @@ DELIMITER ;
             if not views:
                 continue
 
-            print >> fh, "USE `%s`;" % database.name
+            print("USE `%s`;" % database.name, file=fh)
             for view in views:
-                print >> fh, "\n" + view.post
+                print("\n" + view.post, file=fh)
 
-        print >> fh, self.POST
+        print(self.POST, file=fh)
         fh.flush()
 
 def fs2mysql(fh, myfs, limits=[], callback=None, skip_extended_insert=False, add_drop_database=False):
@@ -556,10 +580,10 @@ def cb_print(fh=None):
     def func(val):
         if isinstance(val, MyFS.Database):
             database = val
-            print >> fh, "database: " + database.name
+            print("database: " + database.name, file=fh)
         elif isinstance(val, MyFS.Table):
             table = val
-            print >> fh, "table: " + join(table.database.name, table.name)
+            print("table: " + join(table.database.name, table.name), file=fh)
 
     return func
 
@@ -584,7 +608,10 @@ def backup(myfs, etc, **kws):
         if not exists(myfs):
             os.mkdir(myfs)
 
-        mysql2fs(mysqldump_fh, myfs, **kws)
+        try:
+            mysql2fs(mysqldump_fh, myfs, **kws)
+        finally:
+            mysqldump_fh.close()
 
         if not exists(etc):
             os.mkdir(etc)
@@ -614,8 +641,10 @@ def restore(myfs, etc, **kws):
         mysql_fh = mysql()
 
     try:
-        fs2mysql(mysql_fh, myfs, **kws)
-        mysql_fh.close()
+        try:
+            fs2mysql(mysql_fh, myfs, **kws)
+        finally:
+            mysql_fh.close()
     finally:
         if mna:
             mna.stop()
@@ -666,14 +695,15 @@ class MysqlService:
             return
 
         retries = 2
+        last_error = None
         for i in range(retries):
             try:
                 executil.getoutput(cls.INIT_SCRIPT, "start")
                 return
-            except executil.ExecError, e:
-                pass
+            except executil.ExecError as e:
+                last_error = e
 
-        raise e
+        raise last_error
 
     @classmethod
     def stop(cls):
@@ -725,7 +755,7 @@ class MysqlNoAuth:
             was_running = False
 
         self.orig_varrun_mode = stat.S_IMODE(os.stat(self.PATH_VARRUN).st_mode)
-        os.chmod(self.PATH_VARRUN, 0750)
+        os.chmod(self.PATH_VARRUN, 0o750)
 
         command = Command(self.COMMAND)
 
