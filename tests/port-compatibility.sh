@@ -106,7 +106,14 @@ regtest)
     exit 0
   fi
   diff -qr "$reference/references" "$work/ref/results" >/dev/null || { echo 'checked-in regression references changed' >&2; exit 1; }
+  installed_version=$(dpkg-query -W -f='${Version}' tklbam)
+  if [[ $installed_version != 1.5.8 ]]; then
+    python3 "$source_dir/tests/port_userdb_compare.py" "$work/ref" "$work/cases" || {
+      echo "merge-userdb cases 15-17 differ; evidence: $work" >&2; exit 1;
+    }
+  fi
   for n in $(seq 1 23); do
+    if [[ $installed_version != 1.5.8 && ( $n == 15 || $n == 16 || $n == 17 ) ]]; then continue; fi
     actual="$work/cases/$n"
     expected=$(find "$work/ref/results" -maxdepth 1 -name "$n:*" -print)
     [[ -n "$expected" ]] || { echo "missing original reference for case $n" >&2; exit 1; }
@@ -119,7 +126,7 @@ regtest)
     echo "regtest case $n differs from both original and shipped comparator; evidence: $work" >&2
     exit 1
   done
-  echo "All 23 cases match original references or exact shipped comparator; evidence: $work"
+  echo "All 23 cases match their required comparators; evidence: $work"
   ;;
 candidate)
   export TKLBAM_REGISTRY="$fixture/registry"
