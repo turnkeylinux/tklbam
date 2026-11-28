@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3 -I
 #
 # Copyright (c) 2010-2013 Liraz Siri <liraz@turnkeylinux.org>
 #
@@ -126,6 +126,9 @@ Examples:
     tklbam-backup --raw-upload=/srv
 
 """
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import _init_sys_path
 
 import os
@@ -183,10 +186,10 @@ def usage(e=None):
     sys.exit(1)
 
 def warn(e):
-    print >> sys.stderr, "warning: " + str(e)
+    print("warning: " + str(e), file=sys.stderr)
 
 def fatal(e):
-    print >> sys.stderr, "error: " + str(e)
+    print("error: " + str(e), file=sys.stderr)
     sys.exit(1)
 
 PLAN_LIMIT_EXIT = 12
@@ -194,23 +197,23 @@ PLAN_LIMIT_EXIT = 12
 def report_plan_limit(e):
     if e.name != "BackupRecord.PlanLimitExceeded":
         raise e
-    print >> sys.stderr, ("Your free Hub plan's backup is already in use. "
+    print(("Your free Hub plan's backup is already in use. "
                           "Upgrade to back up more servers:\n"
                           "https://hub.turnkeylinux.org/billing/\n\n"
-                          "After upgrading, run tklbam-backup again.")
+                          "After upgrading, run tklbam-backup again."), file=sys.stderr)
     sys.exit(PLAN_LIMIT_EXIT)
 
 def create_backup_record(hb, key, profile_id, server_id):
     try:
         return hb.new_backup_record(key, profile_id, server_id)
-    except hub.APIError, e:
+    except hub.APIError as e:
         report_plan_limit(e)
 
 def check_profile_eligibility(selected):
     selected = selected or (registry.profile.profile_id if registry.profile else detect_profile_id())
     try:
         selected = registry._resolve_profile_id(selected)
-    except registry.InvalidProfilePath, e:
+    except registry.InvalidProfilePath as e:
         fatal(e)
     if selected == registry.EMPTY_PROFILE or os.path.isdir(selected):
         return
@@ -218,11 +221,11 @@ def check_profile_eligibility(selected):
         return
     try:
         hub_backups().check_profile_eligibility(registry.hbr)
-    except hub.APIError, e:
+    except hub.APIError as e:
         if e.name == "BackupRecord.PlanLimitExceeded":
             report_plan_limit(e)
         fatal("Could not check backup profile eligibility: %s" % e)
-    except hub.Error, e:
+    except hub.Error as e:
         fatal("Could not check backup profile eligibility: %s" % e)
 
 def prepare_backup_profile(conf, command_profile=None, consume_pending=True):
@@ -248,7 +251,7 @@ def get_server_id():
 def manual_credentials(hb):
     try:
         credentials = hb.get_credentials()
-    except hub.Error, e:
+    except hub.Error as e:
         # The legacy DevPay credential may remain usable when the Hub is down.
         cached = registry.credentials
         if isinstance(e, hub.NotSubscribed) or not cached or cached.type == 'iamrole':
@@ -272,7 +275,7 @@ def main():
                                         'simulate', 'quiet', 'scheduled',
                                         'force-profile=', 'secretfile=', 'address=',
                                         'volsize=', 's3-parallel-uploads=', 'full-backup='])
-    except getopt.GetoptError, e:
+    except getopt.GetoptError as e:
         usage(e)
 
     options = set(opt for opt, val in opts)
@@ -334,7 +337,7 @@ def main():
 
         elif opt == '--secretfile':
             if not exists(val):
-                usage("secretfile %s does not exist" % `val`)
+                usage("secretfile %s does not exist" % repr(val))
             conf.secretfile = val
 
         elif opt == '--address':
@@ -405,17 +408,17 @@ def main():
         if opt_scheduled:
             try:
                 connection.verify_scheduled(registry, hb.subkey)
-            except hub.Error, e:
+            except hub.Error as e:
                 fatal(e)
 
     if opt_scheduled:
         import connection
         try:
             hb, credentials = connection.authorize_scheduled(registry)
-            os.environ['TKLBAM_SCHEDULED_TOKEN_SHA256'] = hashlib.sha256(hb.subkey).hexdigest()
+            os.environ['TKLBAM_SCHEDULED_TOKEN_SHA256'] = hashlib.sha256(hb.subkey.encode("utf-8", "surrogateescape")).hexdigest()
         except hub.ScheduleDisabled:
             return
-        except hub.Error, e:
+        except hub.Error as e:
             fatal(e)
     elif not opt_simulate and not conf.address and not dump_path and (not registry.sub_apikey or not registry.secret):
         import cmd_init
@@ -436,7 +439,7 @@ def main():
                 update_profile(saved_profile)
             else:
                 prepare_backup_profile(conf, opt_profile, consume_pending=not opt_simulate)
-        except hub.Backups.NotInitialized, e:
+        except hub.Backups.NotInitialized as e:
             fatal("A backup profile is required. Connect to the Hub or use --force-profile=empty or a custom profile.")
 
     if not opt_simulate and not conf.address and not dump_path:
@@ -445,7 +448,7 @@ def main():
         else:
             try:
                 hb = hub_backups()
-            except hub.Backups.NotInitialized, e:
+            except hub.Backups.NotInitialized as e:
                 fatal(str(e) + "\n" +
                       "tip: you can still use tklbam-backup with --dump or --address")
             credentials = manual_credentials(hb)
@@ -458,7 +461,7 @@ def main():
                 record = hb.get_backup_record(saved_record.backup_id)
             except hub.InvalidBackupError:
                 record = None
-            except hub.Error, e:
+            except hub.Error as e:
                 # Device-scoped grants must confirm that the saved destination
                 # belongs to the current account.
                 if device_scoped:
@@ -508,9 +511,9 @@ def main():
     else:
         # implicit resume
         if not opt_simulate and not opt_disable_resume and registry.backup_resume_conf == conf:
-            print "Implicit --resume: Detected a rerun of an aborted backup session"
-            print "                   You can disable this with the --disable-resume option"
-            print
+            print("Implicit --resume: Detected a rerun of an aborted backup session")
+            print("                   You can disable this with the --disable-resume option")
+            print()
             time.sleep(5)
 
             opt_resume = True
@@ -523,7 +526,7 @@ def main():
     if opt_simulate and not conf.address:
         simulate_path = tempfile.mkdtemp(prefix='tklbam-simulate-')
         target = duplicity.Target('file://' + simulate_path, None, '')
-        print "Simulating a full backup with temporary local storage."
+        print("Simulating a full backup with temporary local storage.")
     elif not dump_path:
         with open(conf.secretfile) as fob:
             secret = fob.readline().strip()
@@ -532,8 +535,8 @@ def main():
     with open(opt_logfile, "a") as log_fh:
         if not (opt_simulate or opt_debug or dump_path):
 
-            print >> log_fh
-            print >> log_fh, "\n" + fmt_timestamp()
+            print(file=log_fh)
+            print("\n" + fmt_timestamp(), file=log_fh)
 
             log_fh.flush()
 
@@ -549,7 +552,7 @@ def main():
             if inprogress_record and inprogress_record.address == conf.address:
                 try:
                     hb.set_backup_inprogress(inprogress_record.backup_id, value)
-                except hb.Error, e:
+                except hb.Error as e:
                     warn("can't update Hub of backup %s: %s" % ("in progress" if value else "completed", str(e)))
 
         started = False
@@ -560,12 +563,12 @@ def main():
 
             def _print(s):
                 if s == "\n":
-                    print
+                    print()
                 else:
-                    print "# " + str(s)
+                    print("# " + str(s))
 
             if raw_upload_path:
-                print fmt_title("Executing Duplicity to backup %s to %s" % (raw_upload_path, target.address))
+                print(fmt_title("Executing Duplicity to backup %s to %s" % (raw_upload_path, target.address)))
 
                 _print("export PASSPHRASE=$(cat %s)" % conf.secretfile)
                 uploader = duplicity.Uploader(True,
@@ -591,7 +594,7 @@ def main():
                 if dump_path:
                     b.dump(dump_path)
                 else:
-                    print "\n" + fmt_title("Executing Duplicity to backup system changes to encrypted, incremental archives")
+                    print("\n" + fmt_title("Executing Duplicity to backup system changes to encrypted, incremental archives"))
                     _print("export PASSPHRASE=$(cat %s)" % conf.secretfile)
 
                     uploader = duplicity.Uploader(True,
@@ -611,14 +614,14 @@ def main():
                 hooks.backup.post()
 
                 if opt_simulate:
-                    print "Completed --simulate: Leaving %s intact so you can manually inspect it" % b.extras_paths.path
+                    print("Completed --simulate: Leaving %s intact so you can manually inspect it" % b.extras_paths.path)
                 else:
                     if not dump_path:
                         shutil.rmtree(b.extras_paths.path)
 
         except:
             if trap:
-                print >> log_fh
+                print(file=log_fh)
                 traceback.print_exc(file=log_fh)
 
             raise
@@ -640,7 +643,7 @@ def main():
         m = re.search(r'(^---+\[ Backup Statistics \]---+.*)', output, re.M | re.S)
         if m:
             stats = m.group(1)
-            print stats.strip()
+            print(stats.strip())
 
     check_schedule()
     if not opt_simulate:
@@ -653,7 +656,7 @@ def main():
             pass
 
     if not opt_simulate:
-        print "\nTIP: test your backups with a trial restore BEFORE something bad happens."
+        print("\nTIP: test your backups with a trial restore BEFORE something bad happens.")
 
 if __name__=="__main__":
     main()

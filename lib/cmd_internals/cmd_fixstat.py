@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3 -I
 #
 # Copyright (c) 2010-2012 Liraz Siri <liraz@turnkeylinux.org>
 #
@@ -21,6 +21,9 @@ Options:
 
     <mapspec> := <key>,<val>[:<key>,<val> ...]
 """
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import _init_sys_path
 
 import os
@@ -31,17 +34,17 @@ from changes import Changes
 
 def usage(e=None):
     if e:
-        print >> sys.stderr, "error: " + str(e)
+        print("error: " + str(e), file=sys.stderr)
 
-    print >> sys.stderr, "Syntax: %s [-options] delta|- [path ...]" % sys.argv[0]
-    print >> sys.stderr, __doc__.strip()
+    print("Syntax: %s [-options] delta|- [path ...]" % sys.argv[0], file=sys.stderr)
+    print(__doc__.strip(), file=sys.stderr)
     sys.exit(1)
 
 def main():
     try:
         opts, args = getopt.gnu_getopt(sys.argv[1:], 'u:g:svh',
                                        ['uid-map=', 'gid-map=', 'simulate', 'verbose'])
-    except getopt.GetoptError, e:
+    except getopt.GetoptError as e:
         usage(e)
 
     verbose = False
@@ -51,7 +54,7 @@ def main():
     gidmap = {}
 
     def parse_idmap(line):
-        return dict([ map(int, val.split(',', 1)) for val in line.split(':') ])
+        return dict([ list(map(int, val.split(',', 1))) for val in line.split(':') ])
 
     for opt, val in opts:
         if opt in ('-u', '--uid-map'):
@@ -77,7 +80,7 @@ def main():
 
     for action in changes.statfixes(uidmap, gidmap):
         if verbose:
-            print action
+            print(action)
 
         if not simulate:
             action()

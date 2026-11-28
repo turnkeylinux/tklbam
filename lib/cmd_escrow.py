@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3 -I
 #
 # Copyright (c) 2010-2013 Liraz Siri <liraz@turnkeylinux.org>
 #
@@ -20,6 +20,9 @@ Options:
     -P --no-passphrase      Don't encrypt escrow key with a passphrase
     -R --random-passphrase  Choose a secure random passphrase (and print it)
 """
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import _init_sys_path
 
 import os
@@ -32,16 +35,16 @@ from passphrase import *
 
 def usage(e=None):
     if e:
-        print >> sys.stderr, "error: " + str(e)
+        print("error: " + str(e), file=sys.stderr)
 
-    print >> sys.stderr, "Usage: %s [-options] KEYFILE" % sys.argv[0]
-    print >> sys.stderr, __doc__
+    print("Usage: %s [-options] KEYFILE" % sys.argv[0], file=sys.stderr)
+    print(__doc__, file=sys.stderr)
     sys.exit(1)
 
 def main():
     try:
         opts, args = getopt.gnu_getopt(sys.argv[1:], "hRP", ["help", "no-passphrase", "random-passphrase"])
-    except getopt.GetoptError, e:
+    except getopt.GetoptError as e:
         usage(e)
 
     if not args:
@@ -66,11 +69,11 @@ def main():
             opt_random_passphrase = True
 
     if opt_no_passphrase and opt_random_passphrase:
-        print >> sys.stderr, "error: --no-passphrase and --random-passphrase are incompatible options"
+        print("error: --no-passphrase and --random-passphrase are incompatible options", file=sys.stderr)
         sys.exit(1)
 
     if not registry.secret:
-        print >> sys.stderr, "error: you need to run init first"
+        print("error: you need to run init first", file=sys.stderr)
         sys.exit(1)
 
     def _passphrase():
@@ -79,7 +82,7 @@ def main():
 
         if opt_random_passphrase:
             passphrase = random_passphrase()
-            print passphrase
+            print(passphrase)
             return passphrase
 
         return get_passphrase()
@@ -88,11 +91,11 @@ def main():
     key = keypacket.fmt(registry.secret, passphrase)
 
     if keyfile == '-':
-        print >> sys.stdout, key
+        print(key, file=sys.stdout)
     else:
         old_umask = os.umask(0)
         try:
-            fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0600)
+            fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, 'w') as fob:
                 fob.write(key + "\n")
         finally:

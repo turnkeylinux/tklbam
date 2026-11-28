@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3 -I
 #
 # Copyright (c) 2013 Liraz Siri <liraz@turnkeylinux.org>
 #
@@ -85,6 +85,9 @@ Usage examples:
     echo /etc -/etc/.git | tklbam-internal create-profile -- my-custom-profile/ -
 
 """
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import _init_sys_path
 
 import os
@@ -114,14 +117,14 @@ def usage(e=None):
     sys.exit(1)
 
 def fatal(e):
-    print >> sys.stderr, "error: " + str(e)
+    print("error: " + str(e), file=sys.stderr)
     sys.exit(1)
 
 class ProfileGenerator:
 
     @staticmethod
     def _get_dirindex(path_dirindex_conf, path_rootfs):
-        with open(path_dirindex_conf) as fob:
+        with open(path_dirindex_conf, encoding="utf-8", errors="surrogateescape", newline="\n") as fob:
             paths = dirindex.read_paths(fob)
         paths = [ re.sub(r'^(-?)', '\\1' + path_rootfs, path)
                   for path in paths ]
@@ -130,7 +133,7 @@ class ProfileGenerator:
         try:
             dirindex.create(tmp.path, paths)
 
-            with open(tmp.path) as fob:
+            with open(tmp.path, encoding="utf-8", errors="surrogateescape", newline="\n") as fob:
                 filtered = [
                     re.sub(r'^' + path_rootfs, '', line)
                     for line in fob.readlines()
@@ -174,7 +177,7 @@ class ProfileGenerator:
 
         paths = ProfilePaths(path_output)
 
-        with open(paths.dirindex_conf, "w") as fob:
+        with open(paths.dirindex_conf, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as fob:
             fob.write(
                 ("\n".join(conf_paths) + "\n")
                 if conf_paths else ""
@@ -182,7 +185,7 @@ class ProfileGenerator:
 
         if dirindex:
             di = self._get_dirindex(paths.dirindex_conf, rootfs)
-            with open(paths.dirindex, "w") as fob:
+            with open(paths.dirindex, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as fob:
                 fob.write(di)
 
         if packages:
@@ -206,7 +209,7 @@ def parse_conf(fh):
         for path in _paths:
             # only accept absolute paths
             if not re.match(r'^-?/', path):
-                raise Error("%s is not an absolute path, try %s instead" % (`path`, os.path.abspath(path)))
+                raise Error("%s is not an absolute path, try %s instead" % (repr(path), os.path.abspath(path)))
 
         paths += _paths
 
@@ -219,7 +222,7 @@ def main():
                                                             'root=',
                                                             'no-dirindex',
                                                             'no-packages'])
-    except getopt.GetoptError, e:
+    except getopt.GetoptError as e:
         usage(e)
 
     opt_force = False
@@ -267,28 +270,28 @@ def main():
         else:
             with open(path_conf) as fob:
                 conf_paths = parse_conf(fob)
-    except Error, e:
+    except Error as e:
         fatal(e)
 
     profile = ProfileGenerator(conf_paths, path_output, opt_root, packages=opt_packages, dirindex=opt_dirindex)
 
     title = "Custom profile written to %s" % profile.paths.path
-    print title
-    print "=" * len(title)
+    print(title)
+    print("=" * len(title))
 
-    print
-    print "# List of backup includes and exclude paths"
-    print profile.paths.dirindex_conf
+    print()
+    print("# List of backup includes and exclude paths")
+    print(profile.paths.dirindex_conf)
 
     if exists(profile.paths.dirindex):
-        print
-        print "# Index of file timestamps, ownerships and permissions for paths in dirindex.conf"
-        print profile.paths.dirindex
+        print()
+        print("# Index of file timestamps, ownerships and permissions for paths in dirindex.conf")
+        print(profile.paths.dirindex)
 
     if exists(profile.paths.packages):
-        print
-        print "# List of currently installed packages"
-        print profile.paths.packages
+        print()
+        print("# List of currently installed packages")
+        print(profile.paths.packages)
 
 if __name__=="__main__":
     main()

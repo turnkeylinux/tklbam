@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3 -I
 #
 # Copyright (c) 2010-2012 Liraz Siri <liraz@turnkeylinux.org>
 #
@@ -16,6 +16,9 @@ Options:
     --random    Choose a secure random password (and print it)
 
 """
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import _init_sys_path
 
 import sys
@@ -28,16 +31,16 @@ from passphrase import *
 
 def usage(e=None):
     if e:
-        print >> sys.stderr, "error: " + str(e)
+        print("error: " + str(e), file=sys.stderr)
 
-    print >> sys.stderr, "Usage: %s [-options]" % sys.argv[0]
-    print >> sys.stderr, __doc__.strip()
+    print("Usage: %s [-options]" % sys.argv[0], file=sys.stderr)
+    print(__doc__.strip(), file=sys.stderr)
     sys.exit(1)
 
 def main():
     try:
         opts, args = getopt.gnu_getopt(sys.argv[1:], "h", ["help", "random"])
-    except getopt.GetoptError, e:
+    except getopt.GetoptError as e:
         usage(e)
 
     opt_random = False
@@ -52,9 +55,9 @@ def main():
 
     if opt_random:
         passphrase = random_passphrase()
-        print passphrase
+        print(passphrase)
     else:
-        print "(For no passphrase, just press Enter)"
+        print("(For no passphrase, just press Enter)")
         passphrase = get_passphrase()
 
     key = keypacket.fmt(registry.secret, passphrase)
@@ -67,8 +70,8 @@ def main():
             hb.update_key(hbr.backup_id, key)
             registry.key = key
 
-            print ("Updated" if passphrase else "Removed") + \
-                    " passphrase - uploaded key to Hub."
+            print(("Updated" if passphrase else "Removed") + \
+                    " passphrase - uploaded key to Hub.")
 
         except hub.Error:
             raise

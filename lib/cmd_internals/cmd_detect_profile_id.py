@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3 -I
 #
 # Copyright (c) 2013 Liraz Siri <liraz@turnkeylinux.org>
 #
@@ -12,6 +12,9 @@
 """
 Determine your system's default backup profile_id
 """
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import _init_sys_path
 
 import sys
@@ -21,14 +24,14 @@ from version import detect_profile_id
 
 def usage(e=None):
     if e:
-        print >> sys.stderr, "error: " + str(e)
-    print >> sys.stderr, "Syntax: %s [ path/to/root ]" % sys.argv[0]
+        print("error: " + str(e), file=sys.stderr)
+    print("Syntax: %s [ path/to/root ]" % sys.argv[0], file=sys.stderr)
     sys.exit(1)
 
 def main():
     try:
         opts, args = getopt.gnu_getopt(sys.argv[1:], 'h', ['help'])
-    except getopt.GetoptError, e:
+    except getopt.GetoptError as e:
         usage(e)
 
     for opt, val in opts:
@@ -37,7 +40,7 @@ def main():
 
     root = args[0] if args else '/'
 
-    print detect_profile_id(root)
+    print(detect_profile_id(root))
 
 if __name__ == "__main__":
     main()

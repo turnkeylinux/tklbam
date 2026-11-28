@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3 -I
 #
 # Copyright (c) 2015 Liraz Siri <liraz@turnkeylinux.org>
 #
@@ -18,6 +18,9 @@ Options:
                 that duplicity can re-fetch credentials when the STS token
                 expires part way through a long transfer.
 """
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import _init_sys_path
 
 import hashlib
@@ -37,14 +40,14 @@ def get_credentials(hb):
 
 def usage(e=None):
     if e:
-        print >> sys.stderr, "error: " + str(e)
+        print("error: " + str(e), file=sys.stderr)
 
-    print >> sys.stderr, "Syntax: %s" % sys.argv[0]
-    print >> sys.stderr, __doc__.strip()
+    print("Syntax: %s" % sys.argv[0], file=sys.stderr)
+    print(__doc__.strip(), file=sys.stderr)
     sys.exit(1)
 
 def fatal(e):
-    print >> sys.stderr, "error: " + str(e)
+    print("error: " + str(e), file=sys.stderr)
     sys.exit(1)
 
 def format(creds):
@@ -94,10 +97,10 @@ def format_json(creds):
     if expiry:
         d["Expiration"] = expiry
     else:
-        print >> sys.stderr, ("warning: could not interpret credential expiry "
+        print(("warning: could not interpret credential expiry "
                               "%r - boto3 will treat these credentials as "
                               "static and will not refresh them"
-                              % (creds['expiration'],))
+                              % (creds['expiration'],)), file=sys.stderr)
 
     return json.dumps(d)
 
@@ -117,28 +120,28 @@ def main():
     if scheduled_token_hash:
         import connection
         token = connection.initialized_daily(registry)
-        if not token or hashlib.sha256(token).hexdigest() != scheduled_token_hash:
+        if not token or hashlib.sha256(token.encode("utf-8", "surrogateescape")).hexdigest() != scheduled_token_hash:
             fatal("The Hub connection changed while preparing scheduled backup credentials.")
         hb = hub.Backups(token)
     else:
         try:
             hb = hub_backups()
-        except hub.Backups.NotInitialized, e:
+        except hub.Backups.NotInitialized as e:
             fatal(e)
 
     creds = get_credentials(hb)
     if scheduled_token_hash:
         try:
             connection.verify_scheduled(registry, token)
-        except hub.Error, e:
+        except hub.Error as e:
             fatal(e)
     if creds.type != 'iamrole':
         fatal("STS agent incompatible with '%s' type credentials" % creds.type)
 
     if opt_json:
-        print format_json(creds)
+        print(format_json(creds))
     else:
-        print format(creds)
+        print(format(creds))
 
 if __name__ == "__main__":
     main()

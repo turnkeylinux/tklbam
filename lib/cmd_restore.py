@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3 -I
 #
 # Copyright (c) 2010-2013 Liraz Siri <liraz@turnkeylinux.org>
 #
@@ -128,6 +128,9 @@ Examples:
     tklbam-restore 1 --simulate --skip-database --skip-packages --limits="/root"
 
 """
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import _init_sys_path
 
 import atexit
@@ -194,21 +197,21 @@ def do_compatibility_check(backup_profile_id, interactive=True):
     backup_codename = fmt(backup_codename)
     local_codename = fmt(local_codename)
 
-    print "WARNING: INCOMPATIBLE APPLIANCE BACKUP"
-    print "======================================"
-    print
-    print "Restoring a %s backup to a %s appliance may create complications." % (backup_codename, local_codename)
-    print "For best results try restoring instead to a fresh %s installation." % backup_codename
+    print("WARNING: INCOMPATIBLE APPLIANCE BACKUP")
+    print("======================================")
+    print()
+    print("Restoring a %s backup to a %s appliance may create complications." % (backup_codename, local_codename))
+    print("For best results try restoring instead to a fresh %s installation." % backup_codename)
 
     if not interactive:
         sys.exit(ExitCode.INCOMPATIBLE)
 
-    print
-    print "(Use --force to suppress this check)"
-    print
+    print()
+    print("(Use --force to suppress this check)")
+    print()
 
     while True:
-        answer = raw_input("Do you want to continue? [yes/no] ")
+        answer = input("Do you want to continue? [yes/no] ")
         if answer:
             break
 
@@ -222,7 +225,7 @@ def get_backup_record(arg):
 
         try:
             return hb.get_backup_record(backup_id)
-        except hub.InvalidBackupError, e:
+        except hub.InvalidBackupError as e:
             raise Error('invalid backup id (%s)' % backup_id)
 
     # treat our argument as a pattern
@@ -248,23 +251,23 @@ def decrypt_key(key, interactive=True):
             if interactive:
                 p = passphrase.get_passphrase(confirm=False)
             else:
-                print "Passphrase: "
-                p = sys.stdin.readline().strip()
+                print("Passphrase: ")
+                p = sys.stdin.readline().strip(' \t\n\r\v\f')
 
             return keypacket.parse(key, p)
 
         except keypacket.Error:
             if not interactive:
-                print >> sys.stderr, "Incorrect passphrase"
+                print("Incorrect passphrase", file=sys.stderr)
                 sys.exit(ExitCode.BADPASSPHRASE)
 
-            print >> sys.stderr, "Incorrect passphrase, try again"
+            print("Incorrect passphrase, try again", file=sys.stderr)
 
 def warn(e):
-    print >> sys.stderr, "warning: " + str(e)
+    print("warning: " + str(e), file=sys.stderr)
 
 def fatal(e):
-    print >> sys.stderr, "error: " + str(e)
+    print("error: " + str(e), file=sys.stderr)
     sys.exit(1)
 
 def usage(e=None):
@@ -323,7 +326,7 @@ def main():
                                         'debug',
                                         'skip-files', 'skip-database', 'skip-packages',
                                         'no-rollback'])
-    except getopt.GetoptError, e:
+    except getopt.GetoptError as e:
         usage(e)
 
     conf = Conf()
@@ -347,7 +350,7 @@ def main():
             opt_limits += shlex.split(val)
         elif opt == '--keyfile':
             if not isfile(val):
-                fatal("keyfile %s does not exist or is not a file" % `val`)
+                fatal("keyfile %s does not exist or is not a file" % repr(val))
 
             with open(val) as fob:
                 opt_key = fob.read()
@@ -420,14 +423,14 @@ def main():
             try:
                 try:
                     hbr = get_backup_record(arg)
-                except hub.Backups.NotInitialized, e:
-                    print >> sys.stderr, "error: " + str(e)
-                    print >> sys.stderr, "tip: you can still use tklbam-restore with --address or a backup extract"
+                except hub.Backups.NotInitialized as e:
+                    print("error: " + str(e), file=sys.stderr)
+                    print("tip: you can still use tklbam-restore with --address or a backup extract", file=sys.stderr)
 
                     sys.exit(1)
 
                 credentials = hub.Backups(registry.sub_apikey).get_credentials()
-            except Error, e:
+            except Error as e:
                 fatal(e)
 
     else:
@@ -465,10 +468,10 @@ def main():
         downloader = duplicity.Downloader(opt_time, restore_cache_size, restore_cache_dir)
 
         def _print(s):
-            print s
+            print(s)
 
         def get_backup_extract():
-            print fmt_title("Executing Duplicity to download %s to %s " % (address, raw_download_path))
+            print(fmt_title("Executing Duplicity to download %s to %s " % (address, raw_download_path)))
             downloader(raw_download_path, target, log=_print if not silent else None, debug=opt_debug, force=opt_force)
             return raw_download_path
 
@@ -477,7 +480,7 @@ def main():
             return
         else:
             raw_download_path = TempDir(prefix="tklbam-")
-            os.chmod(raw_download_path, 0700)
+            os.chmod(raw_download_path, 0o700)
 
             # This holds the *decrypted* backup extract, so it must not outlive
             # the process. TempDir only removes itself from __del__, which is
@@ -523,7 +526,7 @@ def main():
             os.environ['TKLBAM_BACKUP_EXTRACT_PATH'] = backup_extract_path
 
             if not silent:
-                print fmt_title("Restoring system from backup extract at " + backup_extract_path)
+                print(fmt_title("Restoring system from backup extract at " + backup_extract_path))
 
             restore = Restore(backup_extract_path, limits=opt_limits, rollback=not no_rollback, simulate=opt_simulate)
 
@@ -532,14 +535,14 @@ def main():
             hooks.restore.inspect(restore.extras.path)
 
             if opt_debug:
-                print """\
+                print("""\
       The --debug option has (again) dropped you into an interactive shell so that
       you can explore the state of the system just before restore. The current
       working directory contains the backup extract.
 
       To exit from the shell and continue the restore run "exit 0".
       To exit from the shell and abort the restore run "exit 1".
-    """
+    """)
                 os.chdir(backup_extract_path)
                 executil.system(os.environ.get("SHELL", "/bin/bash"))
                 os.chdir('/')
@@ -553,7 +556,7 @@ def main():
             if not skip_database:
                 restore.database()
 
-            print
+            print()
             hooks.restore.post()
 
         except:
@@ -571,7 +574,7 @@ def main():
                 trap.close()
 
     if not silent:
-        print "We're done. You may want to reboot now to reload all service configurations."
+        print("We're done. You may want to reboot now to reload all service configurations.")
 
 if __name__=="__main__":
     main()

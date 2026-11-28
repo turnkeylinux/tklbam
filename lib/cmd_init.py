@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3 -I
 #
 # Copyright (c) 2010-2013 Liraz Siri <liraz@turnkeylinux.org>
 #
@@ -66,6 +66,9 @@ Examples:
     tklbam-init --solo --force-profile=empty
 
 """
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import _init_sys_path
 
 import sys
@@ -78,6 +81,7 @@ from conf import Conf
 
 import os
 import base64
+import binascii
 import struct
 import hashlib
 import getopt
@@ -86,7 +90,7 @@ def is_valid_apikey(apikey):
     padded = "A" * (20 - len(apikey)) + apikey
     try:
         struct.unpack("!L8s", base64.b32decode(padded + "=" * 4))
-    except TypeError:
+    except (TypeError, ValueError, binascii.Error, struct.error):
         return False
 
     return True
@@ -95,10 +99,10 @@ def generate_secret():
     # effective is key size: 160-bits (SHA1)
     # base64 encoding to ensure cli safeness
     # urandom guarantees we won't block. Redundant randomness just in case.
-    return base64.b64encode(hashlib.sha1(os.urandom(32)).digest()).rstrip("=")
+    return base64.b64encode(hashlib.sha1(os.urandom(32)).digest()).decode("ascii").rstrip("=")
 
 def fatal(e):
-    print >> sys.stderr, "error: " + str(e)
+    print("error: " + str(e), file=sys.stderr)
     sys.exit(1)
 
 def usage(e=None):
@@ -117,7 +121,7 @@ def initialize_key():
         return
     registry.registry.secret = generate_secret()
     registry.registry.key = keypacket.fmt(registry.registry.secret, "")
-    print """\
+    print("""\
 Generated backup encryption key:
 
     For extra security run "tklbam-passphrase" to cryptographically protect it
@@ -125,12 +129,12 @@ Generated backup encryption key:
     the passphrase it will be impossible to restore your backup and you may
     suffer data loss. To safeguard against this you may want to create an
     escrow key with "tklbam-escrow".
-"""
+""")
 
 def main():
     try:
         opts, args = getopt.gnu_getopt(sys.argv[1:], "h", ["help", "solo", "force", "force-profile="])
-    except getopt.GetoptError, e:
+    except getopt.GetoptError as e:
         usage(e)
 
     apikey = None
@@ -168,7 +172,7 @@ def main():
     if force_profile:
         try:
             selected_profile = registry.registry._resolve_profile_id(conf.force_profile)
-        except registry._Registry.InvalidProfilePath, e:
+        except registry._Registry.InvalidProfilePath as e:
             fatal(e)
         if not selected_profile:
             fatal("--force-profile requires a profile ID or directory")
@@ -186,12 +190,12 @@ def main():
     if solo:
         connection.deactivate_daily(registry.registry)
         if registry.registry.sub_apikey:
-            print "Broken TKLBAM link to your Hub account (--solo mode)"
+            print("Broken TKLBAM link to your Hub account (--solo mode)")
             registry.registry.sub_apikey = None
             registry.registry.credentials = None
         if force_profile:
             registry.registry.pending_profile = selected_profile
-        print "TKLBAM initialized in solo mode."
+        print("TKLBAM initialized in solo mode.")
         return
     else:
         if force or not registry.registry.sub_apikey:
@@ -205,26 +209,26 @@ def main():
                     connection.deactivate_daily(registry.registry)
                 elif validated_token:
                     connection.complete_daily_initialization(registry.registry, validated_token)
-            except Exception, e:
+            except Exception as e:
                 fatal(e)
-            print "Linked TKLBAM to your Hub account."
+            print("Linked TKLBAM to your Hub account.")
             return
         elif not force_profile:
             if not apikey:
                 try:
                     connection.complete_daily_initialization(registry.registry)
-                except (hub.Error, OSError), e:
+                except (hub.Error, OSError) as e:
                     fatal(e)
-            print "TKLBAM is already initialized. Use --force to replace its connection."
+            print("TKLBAM is already initialized. Use --force to replace its connection.")
             return
 
     registry.registry.pending_profile = selected_profile
-    print "The selected profile will be used for the next backup."
+    print("The selected profile will be used for the next backup.")
 
     if not solo and not apikey:
         try:
             connection.complete_daily_initialization(registry.registry)
-        except (hub.Error, OSError), e:
+        except (hub.Error, OSError) as e:
             fatal(e)
 
 if __name__=="__main__":

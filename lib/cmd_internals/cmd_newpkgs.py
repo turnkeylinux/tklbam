@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3 -I
 #
 # Copyright (c) 2010-2012 Liraz Siri <liraz@turnkeylinux.org>
 #
@@ -10,20 +10,23 @@
 # the License, or (at your option) any later version.
 #
 """Print list of new packages"""
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import _init_sys_path
 
 import os
 import sys
-import commands
+import subprocess
 
 from pkgman import Packages
 
 def usage(e=None):
     if e:
-        print >> sys.stderr, "error: " + str(e)
+        print("error: " + str(e), file=sys.stderr)
 
-    print >> sys.stderr, "Syntax: %s base-packages-list [ packages-list ]" % sys.argv[0]
-    print >> sys.stderr, __doc__.strip()
+    print("Syntax: %s base-packages-list [ packages-list ]" % sys.argv[0], file=sys.stderr)
+    print(__doc__.strip(), file=sys.stderr)
     sys.exit(1)
 
 def main():
@@ -38,7 +41,7 @@ def main():
         packages = Packages()
 
     for package in (packages - base_packages):
-        print package
+        print(package)
 
 if __name__=="__main__":
     main()

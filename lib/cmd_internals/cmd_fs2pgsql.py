@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3 -I
 #
 # Copyright (c) 2013 Liraz Siri <liraz@turnkeylinux.org>
 #
@@ -12,6 +12,9 @@
 """
 Map a filesystem created by pgsql2fs back to PostgreSQL
 """
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import _init_sys_path
 
 import sys
@@ -21,10 +24,10 @@ import pgsql
 
 def usage(e=None):
     if e:
-        print >> sys.stderr, "error: " + str(e)
+        print("error: " + str(e), file=sys.stderr)
 
-    print >> sys.stderr, "Syntax: %s path/to/pgfs [ -?database/table ... ] " % sys.argv[0]
-    print >> sys.stderr, __doc__.strip()
+    print("Syntax: %s path/to/pgfs [ -?database/table ... ] " % sys.argv[0], file=sys.stderr)
+    print(__doc__.strip(), file=sys.stderr)
     sys.exit(1)
 
 def main():
