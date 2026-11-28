@@ -36,7 +36,7 @@ def installed():
 
     packages = []
     for control in parse_status("/var/lib/dpkg/status"):
-        d = dict([ re.split(':\s*', line, 1)
+        d = dict([ re.split(r':\s*', line, 1)
                    for line in control.split('\n')
                    if line and (':' in line) and (line[0] != ' ') ])
 
