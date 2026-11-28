@@ -78,7 +78,7 @@ import errno
 import sys
 import pty
 import select
-from StringIO import StringIO
+from io import StringIO
 
 import signal
 
@@ -164,7 +164,7 @@ class Splicer:
         closed = False
         SignalEvent.send(os.getppid())
 
-        r_fh = os.fdopen(r, "r", 0)
+        r_fh = os.fdopen(r, "rb", 0)
 
         sinks = [ Sink(outpipe.fileno()) ]
         if tee:
@@ -173,7 +173,7 @@ class Splicer:
             sinks.append(Sink(orig_fd_dup, optional=True))
 
         while True:
-            has_unwritten_data = True in [ sink.data != '' for sink in sinks ]
+            has_unwritten_data = True in [ sink.data != b'' for sink in sinks ]
 
             if not closed:
                 closed = signal_closed.isSet()
@@ -235,7 +235,8 @@ class Splicer:
 
         os.close(self.orig_fd_dup)
 
-        captured = self.splicer_reader.read()
+        captured = self.splicer_reader.read().decode("utf-8", "surrogateescape")
+        self.splicer_reader.close()
         unused, status = os.waitpid(self.splicer_pid, 0)
         self.display_closed = os.WIFEXITED(status) and os.WEXITSTATUS(status) == self.DISPLAY_CLOSED
         if self.display_closed:
@@ -271,8 +272,8 @@ class SignalEvent:
 class Pipe:
     def __init__(self):
         r, w = os.pipe()
-        self.r = os.fdopen(r, "r", 0)
-        self.w = os.fdopen(w, "w", 0)
+        self.r = os.fdopen(r, "rb", 0)
+        self.w = os.fdopen(w, "wb", 0)
 
 def set_blocking(fd, block):
     import fcntl
@@ -289,7 +290,7 @@ class Sink:
         self.fd = fd
         self.optional = optional
         self.failed = False
-        self.data = ''
+        self.data = b''
 
     def buffer(self, data):
         if not self.failed:
@@ -298,13 +299,13 @@ class Sink:
     def write(self):
         try:
             written = os.write(self.fd, self.data)
-        except OSError, e:
+        except OSError as e:
             if e.errno in (errno.EAGAIN, errno.EINTR):
                 return False
             if not self.optional or e.errno not in (errno.EIO, errno.EPIPE, errno.EBADF):
                 raise
             self.failed = True
-            self.data = ''
+            self.data = b''
             return True
 
         self.data = self.data[written:]
@@ -394,34 +395,34 @@ def tests():
             os.system("echo echo stdout")
             os.system("echo echo stderr 1>&2")
 
-        print "--- 1:"
+        print("--- 1:")
 
         s = UnitedStdTrap(transparent=transparent)
-        print "printing to united stdout..."
-        print >> sys.stderr, "printing to united stderr..."
+        print("printing to united stdout...")
+        print("printing to united stderr...", file=sys.stderr)
         sysprint()
         s.close()
 
-        print 'trapped united stdout and stderr: """%s"""' % s.std.read()
-        print >> sys.stderr, "printing to stderr"
+        print('trapped united stdout and stderr: """%s"""' % s.std.read())
+        print("printing to stderr", file=sys.stderr)
 
-        print "--- 2:"
+        print("--- 2:")
 
         s = StdTrap(transparent=transparent)
         s.close()
-        print 'nothing in stdout: """%s"""' % s.stdout.read()
-        print 'nothing in stderr: """%s"""' % s.stderr.read()
+        print('nothing in stdout: """%s"""' % s.stdout.read())
+        print('nothing in stderr: """%s"""' % s.stderr.read())
 
-        print "--- 3:"
+        print("--- 3:")
 
         s = StdTrap(transparent=transparent)
-        print "printing to stdout..."
-        print >> sys.stderr, "printing to stderr..."
+        print("printing to stdout...")
+        print("printing to stderr...", file=sys.stderr)
         sysprint()
         s.close()
 
-        print 'trapped stdout: """%s"""' % s.stdout.read()
-        print >> sys.stderr, 'trapped stderr: """%s"""' % s.stderr.read()
+        print('trapped stdout: """%s"""' % s.stdout.read())
+        print('trapped stderr: """%s"""' % s.stderr.read(), file=sys.stderr)
 
 
     def test2():
@@ -429,9 +430,9 @@ def tests():
 
         try:
             for i in range(1000):
-                print "A" * 70
+                print("A" * 70)
                 sys.stdout.flush()
-                print >> sys.stderr, "B" * 70
+                print("B" * 70, file=sys.stderr)
                 sys.stderr.flush()
 
         finally:
@@ -444,21 +445,21 @@ def tests():
         trap = UnitedStdTrap(transparent=True)
         try:
             for i in range(10):
-                print "A" * 70
+                print("A" * 70)
                 sys.stdout.flush()
-                print >> sys.stderr, "B" * 70
+                print("B" * 70, file=sys.stderr)
                 sys.stderr.flush()
         finally:
             trap.close()
 
-        print len(trap.stdout.read())
+        print(len(trap.stdout.read()))
 
     def test4():
         import time
         s = StdTrap(transparent=True)
         s.close()
-        print 'nothing in stdout: """%s"""' % s.stdout.read()
-        print 'nothing in stderr: """%s"""' % s.stderr.read()
+        print('nothing in stdout: """%s"""' % s.stdout.read())
+        print('nothing in stderr: """%s"""' % s.stderr.read())
 
     def test_tee():
         with open("/tmp/log", "w") as fob:
@@ -466,7 +467,7 @@ def tests():
             try:
                 os.system("echo hello world")
                 for i in range(10):
-                    print i
+                    print(i)
             finally:
                 trap.close()
 
@@ -482,7 +483,7 @@ def tests():
             try:
                 os.system("echo hello world")
                 for i in range(10):
-                    print i
+                    print(i)
             finally:
                 trap.close()
 
@@ -492,9 +493,9 @@ def tests():
             assert fob.read() == trapped_output
 
     test(False)
-    print
-    print "=== TRANSPARENT MODE ==="
-    print
+    print()
+    print("=== TRANSPARENT MODE ===")
+    print()
     test(True)
     test2()
     test_united_tee()
@@ -502,9 +503,9 @@ def tests():
 
 def usage(e=None):
     if e:
-        print >> sys.stderr, "error: " + str(e)
+        print("error: " + str(e), file=sys.stderr)
 
-    print >> sys.stderr, """\
+    print("""\
 python stdtrap.py [ -options ] path/to/file [ command ]
 python stdtrap.py [ -options ] "|shell command" [ command ]
 
@@ -525,18 +526,18 @@ Example::
 
     # does the same thing as "ls -la / > /tmp/ls.log"
     python stdtrap.py --quiet /tmp/ls.log -- ls -la /
-    """
+    """, file=sys.stderr)
 
     sys.exit(1)
 
 def main():
     import getopt
-    import commands
+    import subprocess
 
     args = sys.argv[1:]
     try:
         opts, args = getopt.gnu_getopt(args, 'qph', [ "quiet", "pty", "help" ])
-    except getopt.GetoptError, e:
+    except getopt.GetoptError as e:
         usage(e)
 
     opt_quiet = False
@@ -570,7 +571,7 @@ def main():
     trap = UnitedStdTrap(usepty=opt_pty, transparent=not opt_quiet, tee=output_fh)
     output_fh.flush()
     try:
-        os.system(command[0] + " ".join(commands.mkarg(arg) for arg in command[1:]))
+        os.system(" ".join(__import__("shlex").quote(arg) for arg in command))
     finally:
         trap.close()
         output_fh.close()

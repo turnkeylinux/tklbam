@@ -13,11 +13,14 @@ ExecError exception on error
 """
 import os
 import sys
-import commands
+import subprocess
 
 from subprocess import Popen, PIPE
 
-mkarg = commands.mkarg
+from shlex import quote
+
+def mkarg(arg):
+    return " " + quote(str(arg))
 
 class ExecError(Exception):
     """Accessible attributes:
@@ -60,10 +63,9 @@ def getoutput(command, *args):
     If command returns non-zero exitcode raises ExecError"""
 
     command = fmt_command(command, *args)
-    error, output = commands.getstatusoutput(command)
+    error, output = subprocess.getstatusoutput(command, encoding="utf-8", errors="surrogateescape")
     if error:
-        exitcode = os.WEXITSTATUS(error)
-        raise ExecError(command, exitcode, output)
+        raise ExecError(command, error, output)
 
     return output
 
@@ -78,7 +80,8 @@ def getoutput_popen(command, input=None):
     if isinstance(command, str):
         shell=True
 
-    child = Popen(command, shell=shell, stdin=PIPE, stdout=PIPE, stderr=PIPE)
+    child = Popen(command, shell=shell, stdin=PIPE, stdout=PIPE, stderr=PIPE,
+                  text=True, encoding="utf-8", errors="surrogateescape")
 
     errstr = None
     try:

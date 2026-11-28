@@ -13,7 +13,7 @@ import hashlib
 import base64
 import struct
 
-from Crypto.Cipher import AES
+from Cryptodome.Cipher import AES
 
 KEY_VERSION = 1
 
@@ -36,7 +36,7 @@ def _unpad(padded):
     return padded[-(2 + len) :-2]
 
 def _repeat(f, input, count):
-    for x in xrange(count):
+    for x in range(count):
         input = f(input)
     return input
 
@@ -46,9 +46,11 @@ def _cipher_key(passphrase, repeats):
     return cipher_key
 
 def _cipher(cipher_key):
-    return AES.new(cipher_key, mode=AES.MODE_CBC, IV='\0' * 16)
+    return AES.new(cipher_key, mode=AES.MODE_CBC, IV=b'\0' * 16)
 
 def fmt(secret, passphrase):
+    secret = secret.encode("utf-8", "surrogateescape") if isinstance(secret, str) else secret
+    passphrase = passphrase.encode("utf-8", "surrogateescape") if isinstance(passphrase, str) else passphrase
     salt = os.urandom(SALT_LEN)
 
     if not passphrase:
@@ -65,16 +67,16 @@ def fmt(secret, passphrase):
 
     fingerprint = hashlib.sha1(secret).digest()[:FINGERPRINT_LEN]
     packet = struct.pack("!BHH", KEY_VERSION,
-                         hash_repeats / 1000,
-                         cipher_repeats / 1000) + fingerprint + ciphertext
+                         hash_repeats // 1000,
+                         cipher_repeats // 1000) + fingerprint + ciphertext
 
-    return base64.b64encode(packet)
+    return base64.b64encode(packet).decode("ascii")
 
 def _parse(packet):
     try:
         packet = base64.b64decode(packet)
         version, khr, kcr = struct.unpack("!BHH", packet[:5])
-    except (TypeError, struct.error), e:
+    except (TypeError, ValueError, struct.error) as e:
         raise Error("can't parse key packet: " + str(e))
 
     minimum_len = (5 + FINGERPRINT_LEN + 16)
@@ -98,6 +100,9 @@ def parse(packet, passphrase):
         hash_repeats = khr * 1000 + 1
         cipher_repeats = kcr * 1000 + 1
 
+    passphrase = passphrase.encode("utf-8", "surrogateescape") if isinstance(passphrase, str) else passphrase
+    if len(ciphertext) % 16:
+        raise Error("invalid key packet ciphertext length")
     cipher_key = _cipher_key(passphrase, hash_repeats)
     decrypted = _repeat(lambda v: _cipher(cipher_key).decrypt(v),
                         ciphertext,
@@ -111,7 +116,7 @@ def parse(packet, passphrase):
     if digest != hashlib.sha1(secret).digest():
         raise Error("error decrypting key")
 
-    return secret
+    return secret.decode("utf-8", "surrogateescape")
 
 def fingerprint(packet):
-    return base64.b16encode(_parse(packet)[2])
+    return base64.b16encode(_parse(packet)[2]).decode("ascii")

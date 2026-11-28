@@ -56,7 +56,7 @@ class CatchIOErrorWrapper:
             return []
 
     def xreadlines(self):
-        return self.fh.xreadlines()
+        return self.fh
 
 class Error(Exception):
     pass
@@ -120,8 +120,8 @@ class Popen4:
         tty_echo_off(fd)
 
         self.pid = pid
-        self.fromchild = CatchIOErrorWrapper(os.fdopen(fd, "r+", bufsize))
-        self.tochild = self.fromchild
+        self.fromchild = CatchIOErrorWrapper(os.fdopen(fd, "r", buffering=1, encoding="utf-8", errors="surrogateescape"))
+        self.tochild = os.fdopen(os.dup(fd), "w", buffering=1, encoding="utf-8", errors="surrogateescape")
 
     def _init_pipe(self, cmd, bufsize, runas, setpgrp):
         p2cread, p2cwrite = os.pipe()
@@ -139,12 +139,12 @@ class Popen4:
 
             self._run_child(cmd)
         os.close(p2cread)
-        self.tochild = os.fdopen(p2cwrite, 'w', bufsize)
+        self.tochild = os.fdopen(p2cwrite, 'w', buffering=1, encoding='utf-8', errors='surrogateescape')
         os.close(c2pwrite)
-        self.fromchild = os.fdopen(c2pread, 'r', bufsize)
+        self.fromchild = os.fdopen(c2pread, 'r', encoding='utf-8', errors='surrogateescape')
 
     def _run_child(self, cmd):
-        if isinstance(cmd, basestring):
+        if isinstance(cmd, str):
             cmd = [SHELL, '-c', cmd]
         for i in range(3, MAXFD):
             try:

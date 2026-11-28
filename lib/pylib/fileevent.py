@@ -52,7 +52,7 @@ class FileEventAdaptor:
         return s
 
     def xreadlines(self):
-        s = self.fh.xreadlines()
+        s = self.fh
         self._notify('xreadlines', s)
         return s
 

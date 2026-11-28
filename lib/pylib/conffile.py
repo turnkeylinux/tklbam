@@ -49,13 +49,13 @@ class ConfFile(dict):
         """
         self.REQUIRED.extend(required)
         for attr in self.REQUIRED:
-            if not self.has_key(attr):
+            if attr not in self:
                 error = "%s not specified in %s" % (attr.upper(), self.CONF_FILE)
                 raise ConfFileError(error)
 
     def set_environ(self):
         """set environment (run on initialization if SET_ENVIRON)"""
-        for key, val in self.items():
+        for key, val in list(self.items()):
             os.environ[key.upper()] = val
 
     def read(self):
@@ -74,10 +74,10 @@ class ConfFile(dict):
 
     def write(self):
         with open(self.CONF_FILE, "w") as fob:
-            items = self.items()
+            items = list(self.items())
             items.sort()
             for key, val in items:
-                print >> fob, "%s=%s" % (key.upper(), val)
+                print("%s=%s" % (key.upper(), val), file=fob)
 
     def items(self):
         items = []
@@ -89,7 +89,7 @@ class ConfFile(dict):
     def __getattr__(self, key):
         try:
             return self[key]
-        except KeyError, e:
+        except KeyError as e:
             raise AttributeError(e)
 
     def __setattr__(self, key, val):

@@ -9,7 +9,7 @@ class Locked(Exception):
 def pid_exists(pid):
     try:
         os.kill(pid, 0)
-    except OSError, e:
+    except OSError as e:
         if e.errno == errno.ESRCH:
             return False
 
@@ -46,7 +46,7 @@ class PidLock:
             fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX | flags)
             with open(self.filename, "w") as fob:
                 fob.write(str(os.getpid()))
-        except IOError, e:
+        except IOError as e:
             if e.errno == errno.EWOULDBLOCK:
                 raise Locked()
 
@@ -70,7 +70,7 @@ def _test():
     import time
 
     def sleep(n):
-        print "sleeping for %d seconds" % n
+        print("sleeping for %d seconds" % n)
         time.sleep(n)
 
     l = PidLock("lock.lock", nonblock=False)
@@ -85,5 +85,5 @@ def _test():
     l.unlock()
 
 if __name__ == '__main__':
-    print "Running test"
+    print("Running test")
     _test()

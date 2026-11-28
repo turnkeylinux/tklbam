@@ -46,7 +46,7 @@ class DirIndex(dict):
 
         @classmethod
         def fromline(cls, line):
-            vals = line.strip().split('\t')
+            vals = line.strip(' \t\n\r\v\f').split('\t')
             if len(vals) not in (6, 7):
                 raise Error("bad index record: " + line)
 
@@ -60,7 +60,7 @@ class DirIndex(dict):
         def fmt(self):
             vals = [ self.path ]
             for val in ( self.mod, self.uid, self.gid, self.size, self.mtime ):
-                vals.append("%x" % val)
+                vals.append("%x" % int(val))
 
             if self.symlink:
                 vals.append(self.symlink)
@@ -69,7 +69,7 @@ class DirIndex(dict):
 
         def __repr__(self):
             return "DirIndex.Record(%s, mod=%s, uid=%d, gid=%d, size=%d, mtime=%d)" % \
-                    (`self.path`, oct(self.mod), self.uid, self.gid, self.size, self.mtime)
+                    (repr(self.path), oct(self.mod), self.uid, self.gid, self.size, self.mtime)
 
     @classmethod
     def create(cls, path_index, paths):
@@ -82,9 +82,9 @@ class DirIndex(dict):
 
     def __init__(self, fromfile=None):
         if fromfile:
-            with open(fromfile) as fob:
+            with open(fromfile, encoding="utf-8", errors="surrogateescape", newline="\n") as fob:
                 for line in fob.readlines():
-                    if not line.strip():
+                    if not line.strip(' \t\n\r\v\f'):
                         continue
 
                     rec = DirIndex.Record.fromline(line)
@@ -133,14 +133,14 @@ class DirIndex(dict):
         """prune index down to paths that are included AND not excluded"""
 
         pathmap = PathMap(paths)
-        for path in self.keys():
+        for path in list(self.keys()):
             if not path in pathmap:
                 del self[path]
 
     def save(self, tofile):
-        paths = self.keys()
-        paths.sort()
-        with open(tofile, "w") as fob:
+        paths = list(self.keys())
+        paths.sort(key=os.fsencode)
+        with open(tofile, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as fob:
             for path in paths:
                 fob.write(self[path].fmt() + "\n")
 
@@ -204,7 +204,7 @@ def read_paths(fh):
 
         # only accept absolute paths
         if not re.match(r'^-?/', path):
-            raise Error(`path` + " is not an absolute path")
+            raise Error(repr(path) + " is not an absolute path")
 
         paths.append(path)
 
