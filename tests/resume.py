@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3
 import os
 import sys
 import time
@@ -23,7 +23,7 @@ class Session:
     @classmethod 
     def save(cls, conf):
         with open(cls.SESSION_FILE, "w") as fob:
-            fob.write(simplejson.dumps(conf))
+            fob.write(json.dumps(conf))
 
     @classmethod 
     def remove(cls):
@@ -32,9 +32,9 @@ class Session:
 def main():
     try:
         opts, conf = getopt.gnu_getopt(sys.argv[1:], '', ['resume'])
-    except getopt.GetoptError, e:
-        print >> sys.stderr, "error: " + str(e)
-        print >> sys.stderr, "syntax: %s [ --resume ] [ conf ]" % sys.argv[0]
+    except getopt.GetoptError as e:
+        print("error: " + str(e), file=sys.stderr)
+        print("syntax: %s [ --resume ] [ conf ]" % sys.argv[0], file=sys.stderr)
         sys.exit(1)
 
     opt_resume = None
@@ -61,12 +61,12 @@ def main():
         elif conf != prev_conf:
             raise Error("can't resume with different arguments")
 
-        print "resuming..."
+        print("resuming...")
     else:
-        print "not resuming..."
+        print("not resuming...")
 
-    print "conf: " + `conf`
-    print "opt_resume = " + `opt_resume`
+    print("conf: " + repr(conf))
+    print("opt_resume = " + repr(opt_resume))
 
     Session.save(conf)
     time.sleep(3)

@@ -1,10 +1,10 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3
 """Prove credential replacement preserves an existing working backup."""
 import os, sys, tempfile, shutil, types, unittest
 import stat
 import hashlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [os.path.join(ROOT, 'lib'), os.path.join(ROOT, 'deps', 'lib'), '/usr/lib/tklbam/deps/lib']
+sys.path[:0] = [os.path.join(ROOT, 'lib')]
 sys.modules['_init_sys_path'] = types.ModuleType('_init_sys_path')
 import connection, registry, hub
 
@@ -52,7 +52,7 @@ class ConnectionTest(unittest.TestCase):
 
     def test_unprivileged_init_explains_sudo_without_changing_registry(self):
         import cmd_init
-        from StringIO import StringIO
+        from io import StringIO
         original_geteuid = cmd_init.os.geteuid
         arguments, stderr = sys.argv, sys.stderr
         try:
@@ -237,7 +237,7 @@ class ScheduledCredentialsTest(unittest.TestCase):
         self.response['daily_ready'] = True
         record = hub.AttrDict(backup_id=12, address='s3://fixture/backup-prefix')
         self.backups.get_credentials(initialize=True, existing_record=record)
-        proof = dict(initialize='1', backup_id=12, address_digest=hashlib.sha256(record.address).hexdigest())
+        proof = dict(initialize='1', backup_id=12, address_digest=hashlib.sha256(record.address.encode("utf-8")).hexdigest())
         self.assertEqual([('GET', 'credentials/', proof)], self.calls)
 
     def test_only_boolean_true_confirms_readiness(self):
@@ -292,7 +292,7 @@ class DailyInitializationTest(unittest.TestCase):
         self.reference = os.path.join(path, 'reference')
         shutil.copyfile(os.path.join(ROOT, 'contrib/cron.sh'), self.reference)
         shutil.copyfile(self.reference, self.cron)
-        os.chmod(self.cron, 0644)
+        os.chmod(self.cron, 0o644)
         self.current._file_str(self.marker, self.device + ' managed')
         self.replace(connection, 'DAILY_CRON', self.cron)
         self.replace(connection, 'CRON_REFERENCE', self.reference)
@@ -341,7 +341,7 @@ class DailyInitializationTest(unittest.TestCase):
         self.assertEqual(['helper', self.token], self.calls)
         self.assertEqual([{'initialize': '1'}], self.requests)
         self.assertEqual(self.token, connection.initialized_daily(self.current))
-        self.assertEqual(0744, stat.S_IMODE(os.stat(self.cron).st_mode))
+        self.assertEqual(0o744, stat.S_IMODE(os.stat(self.cron).st_mode))
         self.assertTrue(self.current.secret and self.current.key)
         self.assertIsNone(self.current.profile)
         self.assertEqual('empty', self.current.pending_profile)
@@ -356,7 +356,7 @@ class DailyInitializationTest(unittest.TestCase):
         self.assertEqual(self.token, self.current.sub_apikey)
         self.assertEqual('iamrole', self.current.credentials.type)
         self.assertFalse(os.path.exists(self.ready))
-        self.assertEqual(0644, stat.S_IMODE(os.stat(self.cron).st_mode))
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(self.cron).st_mode))
 
         self.daily_ready = True
         self.initialize()
@@ -369,7 +369,7 @@ class DailyInitializationTest(unittest.TestCase):
         self.initialize('--force-profile=empty')
         self.assertEqual(self.token, self.current.sub_apikey)
         self.assertFalse(os.path.exists(self.ready))
-        self.assertEqual(0644, stat.S_IMODE(os.stat(self.cron).st_mode))
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(self.cron).st_mode))
 
     def test_failed_credentials_leave_a_dormant_job(self):
         def reject(backups, *args):
@@ -377,7 +377,7 @@ class DailyInitializationTest(unittest.TestCase):
         self.replace(hub.Backups, '_api', reject)
         self.assertRaises(SystemExit, self.initialize, '--force-profile=empty')
         self.assertFalse(os.path.exists(self.ready))
-        self.assertEqual(0644, stat.S_IMODE(os.stat(self.cron).st_mode))
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(self.cron).st_mode))
 
     def test_relink_during_init_credentials_leaves_a_dormant_job(self):
         original = hub.Backups._api
@@ -387,56 +387,56 @@ class DailyInitializationTest(unittest.TestCase):
         self.replace(hub.Backups, '_api', relink)
         self.initialize('--force-profile=empty')
         self.assertIsNone(connection.initialized_daily(self.current))
-        self.assertEqual(0644, stat.S_IMODE(os.stat(self.cron).st_mode))
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(self.cron).st_mode))
 
     def test_solo_disables_the_job_and_clears_scheduled_readiness(self):
         self.initialize('--force-profile=empty')
         self.initialize('--solo')
         self.assertFalse(os.path.exists(self.ready))
-        self.assertEqual(0644, stat.S_IMODE(os.stat(self.cron).st_mode))
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(self.cron).st_mode))
 
     def test_legacy_initialization_leaves_managed_schedule_disabled(self):
         self.initialize('--force-profile=empty')
         self.initialize('--force', 'A' * 20)
         self.assertFalse(os.path.exists(self.ready))
-        self.assertEqual(0644, stat.S_IMODE(os.stat(self.cron).st_mode))
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(self.cron).st_mode))
 
     def test_solo_preserves_administrator_owned_executable_mode(self):
         self.current._file_str(self.marker, self.device + ' local')
-        os.chmod(self.cron, 0755)
+        os.chmod(self.cron, 0o755)
         self.initialize('--force-profile=empty')
         self.initialize('--solo')
         self.assertFalse(os.path.exists(self.ready))
-        self.assertEqual(0755, stat.S_IMODE(os.stat(self.cron).st_mode))
+        self.assertEqual(0o755, stat.S_IMODE(os.stat(self.cron).st_mode))
 
     def test_edited_job_stays_under_local_control(self):
         with open(self.cron, 'a') as stream:
             stream.write('# Admin edit\n')
         self.initialize('--force-profile=empty')
         self.assertFalse(os.path.exists(self.ready))
-        self.assertEqual(0644, stat.S_IMODE(os.stat(self.cron).st_mode))
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(self.cron).st_mode))
 
     def test_existing_alternate_job_prevents_daily_activation(self):
         cron_dir = os.path.join(os.path.dirname(os.path.dirname(self.cron)), 'cron.weekly')
         os.mkdir(cron_dir)
         with open(os.path.join(cron_dir, 'tklbam-backup'), 'w'):
             pass
-        os.chmod(os.path.join(cron_dir, 'tklbam-backup'), 0755)
+        os.chmod(os.path.join(cron_dir, 'tklbam-backup'), 0o755)
         self.initialize('--force-profile=empty')
         self.assertFalse(os.path.exists(self.ready))
-        self.assertEqual(0644, stat.S_IMODE(os.stat(self.cron).st_mode))
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(self.cron).st_mode))
 
 
     def credential_process(self, callback):
         from cmd_internals import cmd_stsagent
-        from StringIO import StringIO
+        from io import StringIO
         self.replace(cmd_stsagent, 'registry', self.current)
         self.replace(cmd_stsagent, 'get_credentials', callback)
         self.replace(sys, 'argv', ['stsagent', '--json'])
         self.replace(sys, 'stdout', StringIO())
         name = 'TKLBAM_SCHEDULED_TOKEN_SHA256'
         self.addCleanup(os.environ.pop, name, None)
-        os.environ[name] = hashlib.sha256(self.token).hexdigest()
+        os.environ[name] = hashlib.sha256(self.token.encode("utf-8")).hexdigest()
         return cmd_stsagent.main
 
     def test_credential_process_keeps_unmarked_request_for_same_grant(self):

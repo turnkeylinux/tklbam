@@ -14,8 +14,9 @@ contrib/ez-apt-install.sh           => /usr/share/tklbam/contrib/ez-apt-install.
 contrib/cron.sh                        /usr/share/tklbam/contrib/
 
 # move files/dirs
-lib/*                               /usr/lib/tklbam/
-deps                                /usr/lib/tklbam/
+lib/*.py                            /usr/lib/tklbam/
+lib/pylib/*.py                      /usr/lib/tklbam/pylib/
+lib/cmd_internals/*.py              /usr/lib/tklbam/cmd_internals/
 
 # Profile-hook trust is independent of APT repository trust.
 share/profile-keyring.gpg           /usr/share/tklbam/

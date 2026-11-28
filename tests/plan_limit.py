@@ -1,6 +1,6 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3
 """The Hub plan limit has a stable, actionable command-line result."""
-import StringIO
+import io
 import os
 import sys
 import types
@@ -9,8 +9,7 @@ import tempfile
 import shutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [os.path.join(ROOT, 'lib'), os.path.join(ROOT, 'deps', 'lib'),
-               '/usr/lib/tklbam/deps/lib']
+sys.path[:0] = [os.path.join(ROOT, 'lib')]
 sys.modules['_init_sys_path'] = types.ModuleType('_init_sys_path')
 import cmd_backup
 import hub
@@ -34,7 +33,7 @@ class PlanLimitTests(unittest.TestCase):
     def test_plan_limit_is_identified_by_error_name(self):
         client = HubStub(hub.APIError(401, 'BackupRecord.PlanLimitExceeded', 'different description'))
         previous = sys.stderr
-        output = StringIO.StringIO()
+        output = io.StringIO()
         sys.stderr = output
         try:
             with self.assertRaises(SystemExit) as raised:

@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3
 """Profile selections are prepared by backup rather than initialization."""
 import os
 import shutil
@@ -8,8 +8,7 @@ import types
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [os.path.join(ROOT, 'lib'), os.path.join(ROOT, 'deps', 'lib'),
-               '/usr/lib/tklbam/deps/lib']
+sys.path[:0] = [os.path.join(ROOT, 'lib')]
 sys.modules['_init_sys_path'] = types.ModuleType('_init_sys_path')
 import cmd_backup
 import cmd_init

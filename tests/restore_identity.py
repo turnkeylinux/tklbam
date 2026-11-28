@@ -1,9 +1,9 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3
 """Exercise filesystem restore with an old archive containing Hub identity."""
 import errno
 import os
 import re
-import pipes
+import shlex
 import shutil
 import stat
 import subprocess
@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [os.path.join(ROOT, 'lib'), '/usr/lib/tklbam/deps/lib']
+sys.path[:0] = [os.path.join(ROOT, 'lib')]
 import restore
 from changes import Change, Changes
 from rollback import Rollback
@@ -56,10 +56,10 @@ class RestoreIdentityTest(unittest.TestCase):
         restore.Restore.NETWORK_PATHS = tuple(self.path(path) for path in self.original_network_paths)
         self.write(restore.Restore.MOUNTINFO_PATH, '')
         self.original_open = getattr(restore, 'open', None)
-        def target_open(path, *args):
+        def target_open(path, *args, **kwargs):
             if path in ('/etc/passwd', '/etc/group'):
                 path = self.path(path)
-            return open(path, *args)
+            return open(path, *args, **kwargs)
         restore.open = target_open
         for name in ('passwd', 'group'):
             self.write(self.path('/etc/' + name), '')
@@ -99,7 +99,7 @@ class RestoreIdentityTest(unittest.TestCase):
         path = self.path(relative)
         if destination:
             self.write(path, 'destination:' + relative)
-            os.chmod(path, 0600)
+            os.chmod(path, 0o600)
         if op == 'o':
             self.write(self.archive + path, 'source:' + relative)
             self.changes.append('o\t%s\t%d\t%d\n' % (path, os.getuid(), os.getgid()))
@@ -157,7 +157,7 @@ class RestoreIdentityTest(unittest.TestCase):
             self.run_restore()
             with open(hosts) as stream:
                 self.assertEqual(stream.read(), 'destination:/etc/hosts')
-            self.assertEqual(stat.S_IMODE(os.stat(hosts).st_mode), 0600)
+            self.assertEqual(stat.S_IMODE(os.stat(hosts).st_mode), 0o600)
             self.changes = []
             self.olist = []
 
@@ -192,7 +192,7 @@ class RestoreIdentityTest(unittest.TestCase):
         for path in (hosts, hostname, target):
             with open(path) as stream:
                 self.assertEqual(stream.read(), 'destination:' + path[len(self.target):])
-            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0600)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
             self.assertFalse(os.path.exists(str(operation.rollback.paths.originals) + path))
         self.assertEqual(os.readlink(resolver), target)
         with open(ordinary) as stream:
@@ -241,7 +241,7 @@ class RestoreIdentityTest(unittest.TestCase):
         for path in protected + [deleted]:
             with open(path) as stream:
                 self.assertEqual(stream.read(), 'destination:' + path[len(self.target):])
-        self.assertEqual(stat.S_IMODE(os.stat(permissions).st_mode), 0600)
+        self.assertEqual(stat.S_IMODE(os.stat(permissions).st_mode), 0o600)
         self.assertFalse(os.path.exists(source_only))
         for path in ordinary:
             with open(path) as stream:
@@ -254,7 +254,7 @@ class RestoreIdentityTest(unittest.TestCase):
         ordinary = self.archived('/srv/application/removed', 'd')
         self.run_restore(limits=[self.target, missing])
         self.assertTrue(os.path.exists(deleted))
-        self.assertEqual(stat.S_IMODE(os.stat(permissions).st_mode), 0600)
+        self.assertEqual(stat.S_IMODE(os.stat(permissions).st_mode), 0o600)
         self.assertFalse(os.path.exists(missing))
         self.assertFalse(os.path.exists(ordinary))
 
@@ -268,7 +268,7 @@ class RestoreIdentityTest(unittest.TestCase):
         for path in (overwritten, deleted, permissions, old):
             with open(path) as stream:
                 self.assertEqual(stream.read(), 'destination:' + path[len(self.target):])
-            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0600)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
             self.assertFalse(os.path.exists(str(operation.rollback.paths.originals) + path))
         self.assertFalse(os.path.exists(source_only))
 
@@ -297,14 +297,14 @@ class RestoreIdentityTest(unittest.TestCase):
         email = self.archived('/var/lib/inithooks/cache/HUB_ACCOUNT_EMAIL')
         ordinary = self.archived('/var/lib/inithooks/cache/application-setting')
         ancestor = self.path('/var/lib/inithooks/cache')
-        os.chmod(ancestor, 0700)
+        os.chmod(ancestor, 0o700)
         self.changes += ['o\t%s\t%d\t%d\n' % (ancestor, os.getuid(), os.getgid()),
                          's\t%s\t%d\t%d\t040777\n' % (ancestor, os.getuid(), os.getgid())]
         self.olist.insert(0, ancestor + '\n')
         self.run_restore()
         with open(email) as stream:
             self.assertEqual(stream.read(), 'destination:/var/lib/inithooks/cache/HUB_ACCOUNT_EMAIL')
-        self.assertEqual(stat.S_IMODE(os.stat(ancestor).st_mode), 0700)
+        self.assertEqual(stat.S_IMODE(os.stat(ancestor).st_mode), 0o700)
         with open(ordinary) as stream:
             self.assertEqual(stream.read(), 'source:/var/lib/inithooks/cache/application-setting')
 
@@ -327,16 +327,16 @@ class RestoreIdentityTest(unittest.TestCase):
         for path in (overwritten, deleted):
             with open(path) as stream:
                 self.assertEqual(stream.read(), 'destination:' + path[len(self.target):])
-        self.assertEqual(stat.S_IMODE(os.stat(permissions).st_mode), 0600)
+        self.assertEqual(stat.S_IMODE(os.stat(permissions).st_mode), 0o600)
 
     def test_postfix_ancestor_metadata_preserves_maps_and_restores_main_cf(self):
         credentials = self.archived('/etc/postfix/turnkey-mail-0123456789abcdef.sasl')
         main = self.archived('/etc/postfix/main.cf')
         ancestor = self.path('/etc/postfix')
-        os.chmod(ancestor, 0700)
+        os.chmod(ancestor, 0o700)
         self.changes.append('s\t%s\t%d\t%d\t040777\n' % (ancestor, os.getuid(), os.getgid()))
         self.run_restore()
-        self.assertEqual(stat.S_IMODE(os.stat(ancestor).st_mode), 0700)
+        self.assertEqual(stat.S_IMODE(os.stat(ancestor).st_mode), 0o700)
         with open(credentials) as stream:
             self.assertEqual(stream.read(), 'destination:/etc/postfix/turnkey-mail-0123456789abcdef.sasl')
         with open(main) as stream:
@@ -346,11 +346,11 @@ class RestoreIdentityTest(unittest.TestCase):
         email = self.archived('/var/lib/inithooks/cache/HUB_ACCOUNT_EMAIL')
         alias = self.archived('/var/lib/../lib/turnkey-mail/state.json', 'd')
         ancestor = self.path('/var/lib/inithooks/cache')
-        os.chmod(ancestor, 0700)
+        os.chmod(ancestor, 0o700)
         self.changes += ['d\t%s\n' % ancestor,
                          's\t%s\t%d\t%d\t040777\n' % (ancestor, os.getuid(), os.getgid())]
         self.run_restore(simulate=True)
-        self.assertEqual(stat.S_IMODE(os.stat(ancestor).st_mode), 0700)
+        self.assertEqual(stat.S_IMODE(os.stat(ancestor).st_mode), 0o700)
         for path in (email, alias):
             with open(path) as stream:
                 self.assertEqual(stream.read(), 'destination:' + path[len(self.target):])
@@ -370,16 +370,16 @@ class RestoreIdentityTest(unittest.TestCase):
         configuration = os.path.join(self.base, 'destination-configuration')
         hook = os.path.join(hooks, 'observe-restore')
         self.write(hook, '#!/bin/sh\n'
-                   'printf "%s:%s:%s\\n" "$1" "$2" "$TKLBAM_RESTORE_SIMULATE" >> ' + pipes.quote(events) + '\n'
+                   'printf "%s:%s:%s\\n" "$1" "$2" "$TKLBAM_RESTORE_SIMULATE" >> ' + shlex.quote(events) + '\n'
                    'if [ "$1:$2:$TKLBAM_RESTORE_SIMULATE" = restore:post:no ]; then\n'
-                   '  printf reconciled > ' + pipes.quote(configuration) + '\nfi\n')
-        os.chmod(hook, 0700)
+                   '  printf reconciled > ' + shlex.quote(configuration) + '\nfi\n')
+        os.chmod(hook, 0o700)
         self.write(os.path.join(self.archive, 'TKLBAM', 'fsdelta'), '')
         self.write(os.path.join(self.archive, 'TKLBAM', 'fsdelta-olist'), '')
         # Load the checkout entrypoint without its installed-library path reset.
         command = ('import sys, types; sys.path[:0] = %r; '
                    'sys.modules["_init_sys_path"] = types.ModuleType("_init_sys_path"); '
-                   'import cmd_restore; cmd_restore.main()') % [os.path.join(ROOT, 'lib'), '/usr/lib/tklbam/deps/lib']
+                   'import cmd_restore; cmd_restore.main()') % [os.path.join(ROOT, 'lib')]
         env = os.environ.copy()
         env.update(TKLBAM_REGISTRY=os.path.join(self.base, 'registry'),
                    TKLBAM_CONF=os.path.join(self.base, 'conf'), TKLBAM_HOOKS=hooks)
@@ -421,7 +421,7 @@ class RestoreRollbackTest(unittest.TestCase):
         second = os.path.join(self.target, 'second')
         created = os.path.join(self.target, 'created')
         self.write(first, 'original first')
-        os.chmod(first, 04755)
+        os.chmod(first, 0o4755)
         self.write(second, 'original second')
         changes = Changes([Change.Deleted(first), Change.Deleted(second),
                            Change.Deleted(created)])
@@ -444,14 +444,14 @@ class RestoreRollbackTest(unittest.TestCase):
                                (created, 'created after interruption')):
             with open(path) as stream:
                 self.assertEqual(stream.read(), expected)
-        self.assertEqual(stat.S_IMODE(os.stat(first).st_mode), 04755)
+        self.assertEqual(stat.S_IMODE(os.stat(first).st_mode), 0o4755)
         self.assertFalse(os.path.exists(self.rollback.paths))
 
     def test_cross_device_move_preserves_setid_mode(self):
         source = os.path.join(self.target, 'source')
         dest = os.path.join(self.target, 'dest')
         self.write(source, 'original data')
-        os.chmod(source, 06755)
+        os.chmod(source, 0o6755)
         rename = os.rename
         def cross_device(src, dst):
             if src == source:
@@ -464,7 +464,7 @@ class RestoreRollbackTest(unittest.TestCase):
             os.rename = rename
 
         self.assertFalse(os.path.exists(source))
-        self.assertEqual(stat.S_IMODE(os.stat(dest).st_mode), 06755)
+        self.assertEqual(stat.S_IMODE(os.stat(dest).st_mode), 0o6755)
         with open(dest) as stream:
             self.assertEqual(stream.read(), 'original data')
 

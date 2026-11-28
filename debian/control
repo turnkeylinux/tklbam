@@ -4,18 +4,15 @@ Priority: optional
 Maintainer: Liraz Siri <liraz@turnkeylinux.org>
 Build-Depends:
  ca-certificates,
- git,
- gpgv,
  debhelper (>= 10),
  dh-exec,
- libcurl4-openssl-dev,
- curl,
+ gpg,
+ gpgv,
+ python3,
+ python3-pycurl,
+ python3-pycryptodome,
+ py3curl-wrapper (>= 2.1.2),
  tar,
- librsync-dev (>= 0.9.6),
- libssl-dev,
- libgmp-dev,
- turnkey-pypy2 | turnkey-pypy2-full,
- librsync2t64,
 Standards-Version: 4.0.0
 
 Package: tklbam
@@ -43,7 +40,10 @@ Depends:
  ntpsec-ntpdate,
  duplicity,
  turnkey-python3-boto3 | python3-boto3,
- turnkey-pypy2 | turnkey-pypy2-full | turnkey-pypy2-dbg,
+ python3,
+ python3-pycurl,
+ python3-pycryptodome,
+ py3curl-wrapper (>= 2.1.2),
  gpg (>= 2.2.12),
  tar,
  tklbam-squid,

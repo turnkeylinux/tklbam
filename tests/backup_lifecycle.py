@@ -1,4 +1,4 @@
-#!/usr/lib/tklbam-pypy2/bin/pypy
+#!/usr/bin/python3
 """Exercise backup finalization and simulation without a storage provider."""
 import errno
 import json
@@ -12,7 +12,7 @@ import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [os.path.join(ROOT, 'lib'), '/usr/lib/tklbam/deps/lib']
+sys.path[:0] = [os.path.join(ROOT, 'lib')]
 
 
 def child(mode, path):
@@ -58,7 +58,7 @@ def child(mode, path):
         stream.write('fixture\n')
     if mode.endswith('display'):
         def upload(self, *args, **kwargs):
-            os.write(1, '~' * 131072)
+            os.write(1, b'~' * 131072)
             event('uploaded')
         command.duplicity.Duplicity.run = upload
         original_trap = command.UnitedStdTrap
@@ -137,7 +137,7 @@ class BackupLifecycleTests(unittest.TestCase):
         if slave is not None:
             os.close(slave)
         deadline = time.time() + 8
-        output = ''
+        output = b''
         try:
             if master is not None:
                 while not os.path.exists(os.path.join(self.path, 'ready')) and process.poll() is None:
@@ -163,6 +163,7 @@ class BackupLifecycleTests(unittest.TestCase):
                     time.sleep(.01)
             if process.stdout:
                 output += process.stdout.read()
+            output = output.decode('utf-8', 'surrogateescape')
             self.assertEqual(0, process.returncode, output)
             self.assertTrue(os.path.exists(os.path.join(self.path, 'completed')), output)
             return output
@@ -494,7 +495,7 @@ class CronScheduleTests(unittest.TestCase):
         for command in ('sleep', 'tklbam-backup'):
             with open(os.path.join(self.path, command), 'w') as stream:
                 stream.write('#!/bin/sh\nprintf "%%s %%s\\n" %s "$*" >> "$CALLS"\n' % command)
-            os.chmod(os.path.join(self.path, command), 0700)
+            os.chmod(os.path.join(self.path, command), 0o700)
 
     def tearDown(self):
         shutil.rmtree(self.path)
@@ -558,13 +559,13 @@ class SinkTests(unittest.TestCase):
         try:
             os.write = write
             sink = stdtrap.Sink(123)
-            sink.buffer('abcdef')
+            sink.buffer(b'abcdef')
             self.assertFalse(sink.write())
             self.assertFalse(sink.write())
             self.assertFalse(sink.write())
             self.assertTrue(sink.write())
-            self.assertEqual(['abcdef', 'abcdef', 'abcdef', 'cdef'], writes)
-            self.assertEqual('', sink.data)
+            self.assertEqual([b'abcdef', b'abcdef', b'abcdef', b'cdef'], writes)
+            self.assertEqual(b'', sink.data)
         finally:
             os.write = original
 
@@ -572,9 +573,9 @@ class SinkTests(unittest.TestCase):
         from pylib import stdtrap
         with open('/dev/full', 'w') as stream:
             sink = stdtrap.Sink(stream)
-            sink.buffer('required log output')
+            sink.buffer(b'required log output')
             self.assertRaises(OSError, sink.write)
-            self.assertEqual('required log output', sink.data)
+            self.assertEqual(b'required log output', sink.data)
 
     def test_closed_optional_pipe_is_disabled(self):
         from pylib import stdtrap
@@ -582,11 +583,11 @@ class SinkTests(unittest.TestCase):
         os.close(reader)
         try:
             sink = stdtrap.Sink(writer, optional=True)
-            sink.buffer('optional display output')
+            sink.buffer(b'optional display output')
             self.assertTrue(sink.write())
             self.assertTrue(sink.failed)
-            sink.buffer('later output')
-            self.assertEqual('', sink.data)
+            sink.buffer(b'later output')
+            self.assertEqual(b'', sink.data)
         finally:
             os.close(writer)
 
