@@ -279,6 +279,15 @@ class ProcessBoundaryTest(unittest.TestCase):
         Changes([Change.Deleted(path)]).tofile(output)
         self.assertEqual(Changes.fromfile(output)[0].path, path)
 
+    def test_changes_use_legacy_octal_format(self):
+        for mode, expected in [(0, '0'), (0o755, '0755'),
+                               (0o104755, '0104755')]:
+            change = Change.Stat('/fixture', 1, 2, mode)
+            self.assertEqual(str(change), 's\t/fixture\t1\t2\t' + expected)
+            self.assertEqual(Change.parse(str(change)).mode, mode)
+            self.assertEqual(str(Changes.Action(os.chmod, '/fixture', mode)),
+                             'chmod %s /fixture' % expected)
+
     def test_changes_preserve_nbsp_and_embedded_carriage_return(self):
         paths = ['/fixture/name\u00a0', '/fixture/carriage\rreturn']
         output = os.path.join(self.tmp, 'changes')

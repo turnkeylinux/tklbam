@@ -26,6 +26,9 @@ import grp
 class Error(Exception):
     pass
 
+def _octal(value):
+    return '0' + format(value, 'o') if value else '0'
+
 def fmt_uid(uid):
     try:
         return pwd.getpwuid(uid).pw_name
@@ -114,7 +117,7 @@ class Change:
                     self.mode = int(mode, 8)
 
         def __str__(self):
-            return self.fmt(self.uid, self.gid, oct(self.mode))
+            return self.fmt(self.uid, self.gid, _octal(self.mode))
 
     @classmethod
     def parse(cls, line):
@@ -162,7 +165,7 @@ class Changes(list):
                 return "chown -h %s:%s %s" % (fmt_uid(uid), fmt_gid(gid), path)
             elif func is os.chmod:
                 path, mode = args
-                return "chmod %s %s" % (oct(mode), path)
+                return "chmod %s %s" % (_octal(mode), path)
             elif func is os.remove:
                 path, = args
                 return "rm " + path
