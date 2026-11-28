@@ -198,7 +198,7 @@ def read_paths(fh):
     paths = []
 
     for line in fh.readlines():
-        path = re.sub(r'#.*', '', line).strip()
+        path = re.sub(r'#.*', '', line).strip(' \t\n\r\v\f')
         if not path:
             continue
 

@@ -106,7 +106,7 @@ class Backup:
 
     def _write_whatchanged(self, dest, dest_olist, dirindex, dirindex_conf,
                            overrides=[]):
-        with open(dirindex_conf) as fob:
+        with open(dirindex_conf, encoding="utf-8", errors="surrogateescape", newline="\n") as fob:
             paths = read_paths(fob)
         paths += overrides
 

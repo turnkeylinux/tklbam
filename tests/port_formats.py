@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Persisted format and shared I/O compatibility checks."""
 import os
+import io
+import subprocess
 import stat
 import sys
 import tempfile
@@ -78,6 +80,28 @@ class Formats(unittest.TestCase):
             self.assertEqual(loaded[link].symlink, 'prefix\r-middle\u00a0')
             self.assertEqual(loaded[paths[0]].mtime, 1000)
             self.assertIn(paths[0], index.diff(loaded)[1])
+
+    def test_profile_paths_preserve_legacy_bytes(self):
+        self.assertEqual(dirindex.read_paths(io.StringIO('/data/keep\u00a0\n')), ['/data/keep\u00a0'])
+        import backup
+        with tempfile.TemporaryDirectory() as root:
+            raw_path = os.fsencode(root) + b'/file-\xff\xc2\xa0'
+            with open(raw_path, 'wb') as f: f.write(b'data')
+            config = os.path.join(root, 'dirindex.conf')
+            with open(config, 'wb') as f: f.write(raw_path + b'\n')
+            empty = os.path.join(root, 'empty-index')
+            with open(empty, 'w'): pass
+            delta, olist = os.path.join(root, 'delta'), os.path.join(root, 'olist')
+            worker = backup.Backup.__new__(backup.Backup); worker.verbose = False
+            worker._write_whatchanged(delta, olist, empty, config)
+            with open(olist, 'rb') as f: self.assertEqual(f.read(), raw_path + b'\n')
+            cli = os.path.join(os.path.dirname(__file__), '..', 'lib', 'cmd_internal.py')
+            for source in (config, '-'):
+                index = os.path.join(root, 'index-' + ('stdin' if source == '-' else 'file'))
+                subprocess.run([sys.executable, cli, 'dirindex', '-c', '-i', source, index],
+                               input=raw_path + b'\n' if source == '-' else None,
+                               check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                with open(index, 'rb') as f: self.assertIn(raw_path + b'\t', f.read())
 
     def test_temp_file_and_directory(self):
         tmp = TempFile('format-', '.txt')

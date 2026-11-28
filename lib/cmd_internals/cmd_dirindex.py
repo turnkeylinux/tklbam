@@ -64,9 +64,10 @@ def main():
 
     if opt_input:
         if opt_input != '-':
-            with open(opt_input) as fob:
+            with open(opt_input, encoding="utf-8", errors="surrogateescape", newline="\n") as fob:
                 paths = dirindex.read_paths(fob) + paths
         else:
+            sys.stdin.reconfigure(encoding="utf-8", errors="surrogateescape", newline="\n")
             paths = dirindex.read_paths(sys.stdin) + paths
 
     if opt_create:
