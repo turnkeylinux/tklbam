@@ -164,6 +164,29 @@ class ProcessBoundaryTest(unittest.TestCase):
         os.environ['PATH'] = self.path
         shutil.rmtree(self.tmp)
 
+    def test_mariadb_sandbox_preamble_preserves_first_database(self):
+        sql = (
+            "CREATE DATABASE `mediawiki`;\n"
+            "USE `mediawiki`;\n"
+            "CREATE TABLE `page` (`id` int);\n"
+            "INSERT INTO `page` VALUES (17);\n"
+            "CREATE DATABASE `mysql`;\n"
+            "USE `mysql`;\n"
+            "CREATE TABLE `example` (`id` int);\n"
+            "INSERT INTO `example` VALUES (23);\n"
+        )
+        for marker in ("/*M!", "/*!"):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory(dir=self.tmp) as directory:
+                preamble = marker + r"999999\- enable the sandbox mode */ " + "\n"
+                mysql.mysql2fs(io.StringIO(preamble + sql), directory)
+                restored = io.StringIO()
+                mysql.fs2mysql(restored, directory)
+                result = restored.getvalue()
+                self.assertIn("CREATE DATABASE `mediawiki`;", result)
+                self.assertIn("INSERT INTO `page` VALUES \n(17);", result)
+                self.assertIn("CREATE DATABASE `mysql`;", result)
+                self.assertIn("INSERT INTO `example` VALUES \n(23);", result)
+
     def executable(self, name, body):
         path = os.path.join(self.tmp, name)
         with open(path, 'w') as f:

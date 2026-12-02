@@ -124,7 +124,14 @@ def _parse_statements(fh, delimiter=';'):
     for line in fh:
         if line.startswith("--"):
             continue
-        if not line.strip():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        # mariadb-dump starts with a client directive outside SQL.
+        if not statement and stripped in (
+            r"/*M!999999\- enable the sandbox mode */",
+            r"/*!999999\- enable the sandbox mode */",
+        ):
             continue
         if line.startswith("DELIMITER"):
             delimiter = line.split()[1]
