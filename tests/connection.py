@@ -462,5 +462,143 @@ class DailyInitializationTest(unittest.TestCase):
         self.assertEqual('', sys.stdout.getvalue())
 
 
+class BackupReadinessTests(unittest.TestCase):
+    def setUp(self):
+        import cmd_status
+        from unittest.mock import patch
+        self.status = cmd_status
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.current = registry._Registry(directory.name)
+        self.device = "a" * 32
+        self.token = "tklbam2." + self.device + "." + "b" * 43
+        self.value = {"status": "ready", "plan": "free", "existing_backup": False, "issues": []}
+        self.review = {"status": "action_required", "plan": "free", "existing_backup": False,
+                       "issues": [{"code": "plan_limit", "action_url": "/billing/"}]}
+        self.new_calls = []
+        creds = {"type": "iamuser", "accesskey": "fixture", "secretkey": "synthetic", "sessiontoken": "session"}
+
+        class Backups:
+            def __init__(self, token):
+                self.new_token = token
+
+            def get_credentials(self):
+                self_ref.new_calls.append(self.new_token)
+                return creds
+
+        self_ref = self
+        for target in (
+            patch.object(registry, "registry", self.current),
+            patch.object(cmd_status, "registry", self.current),
+            patch.object(cmd_status.os, "geteuid", return_value=0),
+            patch.object(connection, "HUB_LINK_LOCK", os.path.join(directory.name, "hub.lock")),
+            patch.object(hub, "Backups", Backups),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
+        self.patch = patch
+
+    def check(self, decision=None, token=None):
+        decision = self.value if decision is None else decision
+        with self.patch.object(self.status, "linked_device", return_value=self.device), \
+             self.patch.object(self.status, "helper", return_value=decision) as helper, \
+             self.patch.object(connection, "hub_token", return_value=token or self.token) as credential:
+            result, status = self.status.prepare()
+        return result, status, helper, credential
+
+    def test_first_backup_prepares_once_and_reuses_credentials(self):
+        result, status, helper, credential = self.check()
+        self.assertEqual((self.value, 0), (result, status))
+        helper.assert_called_once_with("backup-readiness", identity={})
+        credential.assert_called_once_with(interactive=False, timeout=6)
+        self.assertTrue(self.current.secret and self.current.key)
+        self.assertEqual(self.token, self.current.sub_apikey)
+        self.assertIsNone(self.current.hbr)
+        self.assertEqual((self.value, 0), self.check()[:2])
+        self.assertEqual([self.token], self.new_calls)
+
+    def test_blocker_and_unavailable_initialize_nothing(self):
+        for response in (self.review, {"status": "unavailable"}):
+            self.assertEqual(response, self.check(response)[0])
+        self.assertFalse(self.current.secret or self.current.sub_apikey)
+        self.assertEqual([], self.new_calls)
+
+    def test_matching_record_after_relink_uses_hub_verified_destination(self):
+        self.current.hbr = registry.AttrDict(address="s3://example/backup", backup_id=4, record_id=19)
+        existing = dict(self.value, existing_backup=True)
+        result, status, helper, _ = self.check(existing)
+        self.assertEqual((existing, 0), (result, status))
+        helper.assert_called_once_with("backup-readiness", identity={"backup_id": 4, "record_id": 19})
+        self.assertEqual(self.token, self.current.sub_apikey)
+        self.assertEqual(4, int(self.current.hbr.backup_id))
+
+    def test_unverified_saved_destination_is_kept_for_review(self):
+        self.current.hbr = registry.AttrDict(address="s3://example/old", backup_id=1)
+        result, _, helper, credential = self.check(self.review)
+        self.assertEqual(self.review, result)
+        helper.assert_called_once_with("backup-readiness", identity={
+            "backup_id": 1, "address_digest": hashlib.sha256(b"s3://example/old").hexdigest()
+        })
+        credential.assert_not_called()
+        self.assertFalse(self.current.secret or self.current.sub_apikey)
+        self.assertEqual("s3://example/old", self.current.hbr.address)
+
+    def test_legacy_and_other_scoped_connections_are_preserved(self):
+        for token, expected in (("legacy-subkey", 13), (self.token.replace(self.device, "d" * 32), 0)):
+            self.current.sub_apikey = token
+            result, status, helper, credential = self.check()
+            self.assertEqual("action_required", result["status"])
+            self.assertEqual(expected, status)
+            helper.assert_not_called()
+            credential.assert_not_called()
+            self.assertEqual(token, self.current.sub_apikey)
+
+    def test_changed_credential_for_same_device_is_not_replaced(self):
+        self.current.sub_apikey = self.token
+        self.assertEqual("action_required", self.check(token=self.token[:-1] + "c")[0]["status"])
+        self.assertEqual(self.token, self.current.sub_apikey)
+        self.assertEqual([], self.new_calls)
+
+    def test_changed_connection_after_provider_request_never_installs_credentials(self):
+        with self.patch.object(self.status, "linked_device",
+                               side_effect=[self.device, self.device, self.device, "d" * 32]), \
+             self.patch.object(self.status, "helper", return_value=self.value), \
+             self.patch.object(connection, "hub_token", return_value=self.token):
+            self.assertEqual("unavailable", self.status.prepare()[0]["status"])
+        self.assertFalse(self.current.sub_apikey)
+        self.assertIsNone(self.current.credentials)
+        self.assertEqual([self.token], self.new_calls)
+
+    def test_preparation_and_manual_init_share_lock_across_processes(self):
+        import cmd_init
+        import subprocess
+        # Hold the same file in a separate process, as another console would.
+        script = ("import fcntl,sys; f=open(sys.argv[1],'a'); "
+                  "fcntl.flock(f,fcntl.LOCK_EX); print('locked',flush=True); sys.stdin.read()")
+        lock = os.path.join(self.current.path, "initialize.lock")
+        with subprocess.Popen([sys.executable, "-c", script, lock], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as process:
+            try:
+                self.assertEqual("locked", process.stdout.readline().strip())
+                result, _, helper, _ = self.check()
+                self.assertEqual("unavailable", result["status"])
+                helper.assert_not_called()
+                with self.patch.object(sys, "argv", ["tklbam-init"]), self.assertRaises(SystemExit):
+                    cmd_init.main()
+                self.assertFalse(self.current.secret or self.current.sub_apikey)
+            finally:
+                process.communicate(timeout=5)
+        self.assertEqual("ready", self.check()[0]["status"])
+
+    def test_retry_recovers_saved_encryption_secret_after_interruption(self):
+        import cmd_init
+        self.current.secret = "keep-my-secret"
+        with self.patch.object(cmd_init, "generate_secret") as generate:
+            self.assertEqual("ready", self.check()[0]["status"])
+        generate.assert_not_called()
+        self.assertEqual("keep-my-secret", self.current.secret)
+        self.assertEqual("keep-my-secret", cmd_init.keypacket.parse(self.current.key, ""))
+
+
 if __name__ == '__main__':
     unittest.main()

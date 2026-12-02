@@ -449,5 +449,7 @@ def hub_backups():
 
     if not registry.sub_apikey:
         import connection
-        connection.initialize(fetch_profile=False)
+        with connection.initialization_lock(registry):
+            if not registry.sub_apikey:
+                connection.initialize(fetch_profile=False)
     return hub.Backups(registry.sub_apikey)

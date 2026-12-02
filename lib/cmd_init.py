@@ -116,11 +116,19 @@ def usage(e=None):
     pager(output + __doc__.strip())
     sys.exit(1)
 
-def initialize_key():
-    if registry.registry.secret:
+def initialize_key(*, quiet=False):
+    current = registry.registry
+    secret = current.secret
+    if secret and current.key:
         return
-    registry.registry.secret = generate_secret()
-    registry.registry.key = keypacket.fmt(registry.registry.secret, "")
+    if not secret:
+        secret = generate_secret()
+        current.secret = secret
+    # Initialization may have stopped between saving the secret and its key.
+    # Keep the original secret so a retry produces the same encryption key.
+    current.key = keypacket.fmt(secret, "")
+    if quiet:
+        return
     print("""\
 Generated backup encryption key:
 
@@ -168,6 +176,14 @@ def main():
         command = "tklbam init" if sys.argv[0] == "init" else "tklbam-init"
         fatal("Initialization requires root. Run sudo %s with the same options." % command)
 
+    try:
+        with connection.initialization_lock(registry.registry):
+            initialize(conf, apikey, force, force_profile, solo)
+    except (hub.Error, OSError) as error:
+        fatal(error)
+
+
+def initialize(conf, apikey, force, force_profile, solo):
     selected_profile = None
     if force_profile:
         try:
