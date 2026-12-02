@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'lib')]
@@ -26,6 +27,8 @@ INSTANCE_PATHS = (
     '/var/lib/tklbam/credentials',
     '/var/lib/tklbam/pending-profile',
     '/var/lib/hubdns',
+    '/etc/machine-id',
+    '/var/lib/dbus/machine-id',
     '/etc/turnkey-runtime',
     '/etc/turnkey-build.json',
     '/var/lib/turnkey-docker',
@@ -135,6 +138,46 @@ class RestoreIdentityTest(unittest.TestCase):
         for path in (ordinary, crypto, profile):
             with open(path) as stream:
                 self.assertEqual(stream.read(), 'source:' + path[len(self.target):])
+
+    def test_legacy_machine_ids_do_not_replace_destination_on_restore_or_rollback(self):
+        machine = self.path('/etc/machine-id')
+        fallback = self.path('/var/lib/dbus/machine-id')
+        self.write(machine, 'destination-machine-id\n')
+        os.makedirs(os.path.dirname(fallback))
+        os.symlink('../../../etc/machine-id', fallback)
+        for relative in ('/etc/machine-id', '/var/lib/dbus/machine-id'):
+            self.archived(relative, destination=False)
+        ordinary = self.archived('/etc/application-setting')
+        operation = self.run_restore(limits=[self.target, machine, fallback], rollback=True)
+        with open(machine) as stream:
+            self.assertEqual(stream.read(), 'destination-machine-id\n')
+        self.assertTrue(os.path.islink(fallback))
+        self.assertEqual(os.readlink(fallback), '../../../etc/machine-id')
+        with open(ordinary) as stream:
+            self.assertEqual(stream.read(), 'source:/etc/application-setting')
+        for path in (machine, fallback):
+            self.assertFalse(os.path.lexists(str(operation.rollback.paths.originals) + path))
+        with patch('rollback.shutil.copy'):
+            operation.rollback.rollback()
+        with open(machine) as stream:
+            self.assertEqual(stream.read(), 'destination-machine-id\n')
+        self.assertEqual(os.readlink(fallback), '../../../etc/machine-id')
+
+    def test_machine_id_ancestor_replacement_cannot_move_identity(self):
+        machine = self.path('/etc/machine-id')
+        fallback = self.path('/var/lib/dbus/machine-id')
+        self.write(machine, 'destination-machine-id\n')
+        os.makedirs(os.path.dirname(fallback))
+        os.symlink('../../../etc/machine-id', fallback)
+        ancestor = self.path('/var/lib/dbus')
+        self.write(self.archive + ancestor, 'legacy replacement')
+        self.changes = ['o\t%s\t%d\t%d\n' % (ancestor, os.getuid(), os.getgid())]
+        self.olist = [ancestor + '\n']
+        operation = self.run_restore(rollback=True)
+        self.assertTrue(os.path.islink(fallback))
+        with open(machine) as stream:
+            self.assertEqual(stream.read(), 'destination-machine-id\n')
+        self.assertFalse(os.path.lexists(str(operation.rollback.paths.originals) + ancestor))
 
     def test_builtin_paths_cover_hub_identity(self):
         self.assertEqual(self.original_paths, INSTANCE_PATHS)

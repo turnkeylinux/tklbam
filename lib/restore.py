@@ -58,7 +58,9 @@ class Restore:
         '/var/lib/tklbam/credentials',
         '/var/lib/tklbam/pending-profile',
         '/var/lib/hubdns',
-        '/etc/turnkey-runtime',
+        '/etc/machine-id',
+    '/var/lib/dbus/machine-id',
+    '/etc/turnkey-runtime',
         '/etc/turnkey-build.json',
         '/var/lib/turnkey-docker',
     )
