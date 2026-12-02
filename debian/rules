@@ -16,9 +16,10 @@ tmp=debian/tmp
 	dh $@
 
 override_dh_auto_test:
-	PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=lib python3 tests/profile_hooks.py -v
-	PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=lib python3 tests/restore_identity.py -v
-	PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=lib python3 tests/plan_limit.py -v
-	PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=lib python3 tests/connection.py -v
-	PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=lib python3 tests/profile_defer.py -v
-	PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=lib python3 tests/port_formats.py -v
+	set -eu; \
+	TKLBAM_REGISTRY=$$(mktemp -d); \
+	trap 'rm -rf "$$TKLBAM_REGISTRY"' EXIT; \
+	export TKLBAM_REGISTRY PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=lib; \
+	for test in profile_hooks restore_identity plan_limit connection profile_defer port_formats; do \
+		python3 "tests/$$test.py" -v; \
+	done
