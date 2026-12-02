@@ -3,6 +3,8 @@
 import os, sys, tempfile, shutil, types, unittest
 import stat
 import hashlib
+import io
+import json
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'lib')]
 sys.modules['_init_sys_path'] = types.ModuleType('_init_sys_path')
@@ -531,6 +533,64 @@ class BackupReadinessTests(unittest.TestCase):
         helper.assert_called_once_with("backup-readiness", identity={"backup_id": 4, "record_id": 19})
         self.assertEqual(self.token, self.current.sub_apikey)
         self.assertEqual(4, int(self.current.hbr.backup_id))
+
+    def test_combined_prepare_returns_snapshot_with_saved_destination_and_one_status_request(self):
+        self.current.hbr = registry.AttrDict(address="s3://example/backup", backup_id=4, record_id=19)
+        snapshot = {"connection_status": "linked", "device_id": self.device, "services": {}}
+        decision = dict(self.value, existing_backup=True)
+        result = {"hub_status": snapshot, "backup_readiness": decision}
+        stdout = io.StringIO()
+        with self.patch.object(sys, "argv", ["tklbam-status", "--prepare", "--with-hub-status"]), \
+             self.patch.object(sys, "stdout", stdout), \
+             self.patch.object(self.status, "linked_device", return_value=self.device), \
+             self.patch.object(self.status, "helper", return_value=result) as helper, \
+             self.patch.object(connection, "hub_token", return_value=self.token), \
+             self.assertRaises(SystemExit) as exit_code:
+            self.status.main()
+        self.assertEqual(0, exit_code.exception.code)
+        self.assertEqual(result, json.loads(stdout.getvalue()))
+        helper.assert_called_once_with("connection-status", "--backup-readiness", "--json",
+                                       identity={"backup_id": 4, "record_id": 19})
+        self.assertEqual(self.token, self.current.sub_apikey)
+
+    def test_combined_prepare_retains_snapshot_on_later_failure_and_revocation(self):
+        linked = {"connection_status": "linked", "device_id": self.device, "services": {}}
+        revoked = {"connection_status": "disconnected", "device_id": self.device, "reason": "revoked"}
+        for snapshot in (linked, revoked):
+            expected = {}
+            with self.patch.object(self.status, "linked_device", return_value=self.device), \
+                 self.patch.object(self.status, "helper", return_value={"hub_status": snapshot,
+                                                                       "backup_readiness": self.value}) as helper, \
+                 self.patch.object(connection, "hub_token", side_effect=hub.Error("provider unavailable")) as credential:
+                decision, status = self.status.prepare(expected)
+            self.assertEqual(snapshot, expected)
+            self.assertEqual(("unavailable", 0), (decision["status"], status))
+            helper.assert_called_once()
+            self.assertEqual(int(snapshot is linked), credential.call_count)
+            self.assertFalse(self.current.secret or self.current.sub_apikey)
+
+    def test_combined_prepare_does_not_reuse_identity_after_relink_or_legacy(self):
+        expected = {}
+        snapshot = {"connection_status": "linked", "device_id": self.device, "services": {}}
+        with self.patch.object(self.status, "linked_device", side_effect=[self.device, "d" * 32]), \
+             self.patch.object(self.status, "helper", return_value={"hub_status": snapshot,
+                                                                    "backup_readiness": self.value}), \
+             self.patch.object(connection, "hub_token") as credential:
+            decision, status = self.status.prepare(expected)
+        self.assertEqual(("unavailable", 0), (decision["status"], status))
+        self.assertEqual({}, expected)
+        credential.assert_not_called()
+
+        self.current.sub_apikey = "legacy-subkey"
+        stdout = io.StringIO()
+        with self.patch.object(sys, "argv", ["tklbam-status", "--with-hub-status", "--prepare"]), \
+             self.patch.object(sys, "stdout", stdout), \
+             self.patch.object(self.status, "helper") as helper, self.assertRaises(SystemExit) as exit_code:
+            self.status.main()
+        self.assertEqual(13, exit_code.exception.code)
+        self.assertEqual({"hub_status": {}, "backup_readiness": self.status.account_review(legacy=True)},
+                         json.loads(stdout.getvalue()))
+        helper.assert_not_called()
 
     def test_unverified_saved_destination_is_kept_for_review(self):
         self.current.hbr = registry.AttrDict(address="s3://example/old", backup_id=1)

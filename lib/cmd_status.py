@@ -16,6 +16,7 @@ Options:
 
     --short     The short version.
     --prepare   Check and prepare Hub backups. Print the readiness decision as JSON.
+    --with-hub-status   With --prepare, include the Hub service status in the JSON result.
 
 The preparation result uses exit code 13 when an existing account-wide
 connection needs review. Existing credentials and backup history are preserved.
@@ -90,7 +91,7 @@ def account_review(*, legacy=False):
                         "action_url": "/backups/" if legacy else "/account/connections/"}]}
 
 
-def prepare():
+def prepare(hub_status=None):
     """Keep retries safe without replacing an existing connection or destination."""
     from cmd_init import initialize_key
 
@@ -116,7 +117,13 @@ def prepare():
                     identity["address_digest"] = sha256(record.address.encode()).hexdigest()
 
             def verify(expected):
-                if linked_device() != device or registry.sub_apikey != expected:
+                same_link = False
+                try:
+                    same_link = linked_device() == device
+                finally:
+                    if not same_link and hub_status is not None:
+                        hub_status.clear()
+                if not same_link or registry.sub_apikey != expected:
                     raise hub.Error("The Hub connection changed during the readiness check.")
 
             @contextmanager
@@ -127,8 +134,24 @@ def prepare():
                     verify(expected)
                     yield
 
-            decision = helper("backup-readiness", identity=identity)
-            verify(saved)
+            if hub_status is None:
+                decision = helper("backup-readiness", identity=identity)
+                verify(saved)
+            else:
+                combined = helper("connection-status", "--backup-readiness", "--json", identity=identity)
+                verify(saved)
+                snapshot = combined.get("hub_status")
+                if not isinstance(snapshot, dict) or snapshot.get("device_id") != device:
+                    return unavailable, 0
+                state = snapshot.get("connection_status")
+                if state != "disconnected" and (state != "linked" or not isinstance(snapshot.get("services"), dict)):
+                    return unavailable, 0
+                # This snapshot describes the verified link as of the status
+                # request, even if subsequent local preparation fails.
+                hub_status.update(snapshot)
+                decision = combined.get("backup_readiness")
+                if state != "linked" or not isinstance(decision, dict):
+                    return unavailable, 0
             if decision.get("status") != "ready":
                 return decision, 0
             if bool(record) != (decision.get("existing_backup") is True):
@@ -160,22 +183,37 @@ def usage(e=None):
 def main():
     try:
         opts, args = getopt.gnu_getopt(sys.argv[1:], "h",
-                                       [ "short", "prepare", "help" ])
+                                       [ "short", "prepare", "with-hub-status", "help" ])
     except getopt.GetoptError as e:
         usage(e)
 
     opt_short = False
+    opt_prepare = False
+    opt_hub_status = False
     for opt, val in opts:
         if opt in ('-h', '--help'):
             usage()
 
         if opt == '--prepare':
-            decision, status = prepare()
-            print(json.dumps(decision, sort_keys=True))
-            sys.exit(status)
+            opt_prepare = True
+
+        if opt == '--with-hub-status':
+            opt_hub_status = True
 
         if opt == '--short':
             opt_short = True
+
+    if opt_hub_status and not opt_prepare:
+        usage("--with-hub-status requires --prepare")
+    if opt_prepare:
+        if opt_hub_status:
+            snapshot = {}
+            decision, status = prepare(snapshot)
+            output = {"hub_status": snapshot, "backup_readiness": decision}
+        else:
+            output, status = prepare()
+        print(json.dumps(output, sort_keys=True))
+        sys.exit(status)
 
     status = Status.get()
 
