@@ -42,11 +42,11 @@ class DatabaseBackupTest(unittest.TestCase):
             value = staticmethod(value)
         setattr(obj, name, value)
 
-    def create_backup(self, skip_database=False):
+    def create_backup(self, skip_database=False, **kwargs):
         return backup.Backup(self.profile, self.overrides,
                              skip_files=True, skip_packages=True,
                              skip_database=skip_database,
-                             verbose=False, extras_root=self.root)
+                             verbose=False, extras_root=self.root, **kwargs)
 
     def assert_export_aborts(self, module, service):
         self.patch(service, 'is_running', lambda: True)
@@ -78,6 +78,44 @@ class DatabaseBackupTest(unittest.TestCase):
             self.patch(module, 'backup', lambda *args, **kwargs: calls.append(args[0]))
         result = self.create_backup()
         self.assertEqual(calls, [result.extras_paths.myfs, result.extras_paths.pgfs])
+
+    def test_native_postgresql_preserves_mysql_and_invalidates_generic_resume(self):
+        calls = []
+        for module, service in ((mysql, mysql.MysqlService), (pgsql, pgsql.PgsqlService)):
+            self.patch(service, 'is_running', lambda: True)
+            self.patch(module, 'backup', lambda *args, **kwargs: calls.append(args[0]))
+        generic = self.create_backup()
+        os.mkdir(generic.extras_paths.pgfs)
+        calls.clear()
+
+        native = self.create_backup(resume=True, native_postgresql=True)
+        self.assertFalse(native.resume)
+        self.assertEqual(calls, [native.extras_paths.myfs])
+        self.assertFalse(os.path.lexists(native.extras_paths.pgfs))
+        self.assertTrue(backup.BackupConf.fromfile(native.extras_paths.backup_conf).native_postgresql)
+
+    def test_native_postgresql_rejects_mixed_or_unowned_archive_before_rollback(self):
+        native = self.create_backup(native_postgresql=True)
+        with patch.object(restore.Rollback, 'create') as create:
+            with self.assertRaisesRegex(restore.Error, 'requires a signed'):
+                restore.Restore(self.root)
+            os.symlink('/nonexistent', native.extras_paths.pgfs)
+            with self.assertRaisesRegex(restore.Error, 'without generic PostgreSQL data'):
+                restore.Restore(self.root, native_postgresql=True)
+            create.assert_not_called()
+
+    def test_native_postgresql_keeps_generic_mysql_restore(self):
+        native = self.create_backup(native_postgresql=True)
+        os.mkdir(native.extras_paths.myfs)
+        with patch.object(restore.Rollback, 'create') as create, \
+             patch.object(mysql, 'restore') as mysql_restore, \
+             patch.object(pgsql, 'restore') as pgsql_restore, \
+             patch('sys.stdout', new_callable=io.StringIO):
+            runner = restore.Restore(self.root, native_postgresql=True)
+            runner.database()
+            create.return_value.save_database.assert_called_once_with(skip_postgresql=True)
+            mysql_restore.assert_called_once()
+            pgsql_restore.assert_not_called()
 
     def test_explicit_skip_does_not_export_running_databases(self):
         for module, service in [(mysql, mysql.MysqlService),

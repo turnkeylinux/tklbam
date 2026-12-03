@@ -139,10 +139,11 @@ class Hooks:
                 data = json.load(stream)
         except (OSError, ValueError) as error:
             raise HookError("Invalid profile capabilities: %s" % error)
-        supported = {"strict_postgresql", "failure_hook", "operation_lock", "protected_paths", "preflight_hook", "rollback_participant"}
+        supported = {"strict_postgresql", "native_postgresql", "failure_hook", "operation_lock",
+                     "protected_paths", "preflight_hook", "rollback_participant"}
         if not isinstance(data, dict) or not data or not set(data) <= supported:
             raise HookError("Unsupported profile capabilities")
-        for key in ("strict_postgresql", "failure_hook", "preflight_hook"):
+        for key in ("strict_postgresql", "native_postgresql", "failure_hook", "preflight_hook"):
             if key in data and data[key] is not True:
                 raise HookError("Unsupported profile capabilities")
         if "rollback_participant" in data:
@@ -154,6 +155,9 @@ class Hooks:
                     not re.fullmatch(r"[0-9a-f]{64}", participant["sha256"]) or
                     not data.get("operation_lock") or not data.get("preflight_hook")):
                 raise HookError("Invalid rollback participant")
+        if data.get("native_postgresql") and (not data.get("rollback_participant") or
+                                              data.get("strict_postgresql")):
+            raise HookError("Native PostgreSQL requires a rollback participant and owns PostgreSQL restore")
         if "operation_lock" in data and (not isinstance(data["operation_lock"], str) or
                 not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", data["operation_lock"]) or
                 len(data["operation_lock"]) > 64):

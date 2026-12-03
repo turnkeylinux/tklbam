@@ -600,10 +600,14 @@ def main():
                 extras_root = dump_path if dump_path else "/"
                 if opt_simulate and registry.backup_resume_conf:
                     extras_root = tempfile.mkdtemp(prefix='tklbam-simulate-extract-')
+                database_options = {}
+                if capabilities.get("native_postgresql"):
+                    database_options["native_postgresql"] = True
                 b = backup.Backup(registry.profile,
                                   conf.overrides,
                                   conf.backup_skip_files, conf.backup_skip_packages, conf.backup_skip_database,
-                                  opt_resume, True, extras_root)
+                                  opt_resume, True, extras_root,
+                                  **database_options)
 
                 hooks.backup.inspect(b.extras_paths.path)
 

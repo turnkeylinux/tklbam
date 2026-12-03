@@ -55,6 +55,26 @@ class ParticipantRollbackTest(unittest.TestCase):
             with self.assertRaises(fixture.hooks.HookError):
                 dispatch.restore_capabilities()
 
+    def test_native_postgresql_capability_requires_signed_participant(self):
+        dispatcher = fixture.hooks.Hooks('restore')
+        path = self.profile / 'capabilities.json'
+        with patch.object(fixture.hooks, '_verify_profile_hooks') as verify:
+            for invalid in ({'native_postgresql': True}, dict(self.cap, native_postgresql=1),
+                            dict(self.cap, native_postgresql=True, strict_postgresql=True)):
+                path.write_text(json.dumps(invalid))
+                with self.assertRaises(fixture.hooks.HookError):
+                    dispatcher.restore_capabilities()
+            native = dict(self.cap, native_postgresql=True)
+            path.write_text(json.dumps(native))
+            self.assertEqual(dispatcher.restore_capabilities(), native)
+            self.assertEqual(verify.call_args.args[0], [str(path)])
+
+    def test_native_postgresql_leaves_mysql_in_generic_rollback(self):
+        with patch('rollback.mysql.backup') as mysql, patch('rollback.pgsql.backup') as postgres:
+            self.rb.save_database(skip_postgresql=True)
+            mysql.assert_called_once()
+            postgres.assert_not_called()
+
     def test_tamper_rejected_and_old_state_cannot_be_replaced(self):
         self.register()
         with self.assertRaisesRegex(Rollback.Error, 'Unfinished'):

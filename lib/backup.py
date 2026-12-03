@@ -10,7 +10,7 @@
 #
 
 import os
-from os.path import exists, join, isdir
+from os.path import exists, join, isdir, lexists
 
 import stat
 
@@ -60,13 +60,15 @@ def _filter_deleted(files):
 
 
 class BackupConf(AttrDict):
-    def __init__(self, profile_id, overrides, skip_files, skip_packages, skip_database):
+    def __init__(self, profile_id, overrides, skip_files, skip_packages, skip_database, native_postgresql=False):
         AttrDict.__init__(self)
         self.profile_id = profile_id
         self.overrides = overrides
         self.skip_files = skip_files
         self.skip_packages = skip_packages
         self.skip_database = skip_database
+        if native_postgresql:
+            self.native_postgresql = True
 
     @classmethod
     def fromfile(cls, path):
@@ -76,7 +78,8 @@ class BackupConf(AttrDict):
         with open(path) as fob:
             d = json.load(fob)
         return cls(*(d[attr]
-                     for attr in ('profile_id', 'overrides', 'skip_files', 'skip_packages', 'skip_database')))
+                     for attr in ('profile_id', 'overrides', 'skip_files', 'skip_packages', 'skip_database')),
+                   native_postgresql=d.get('native_postgresql') is True)
 
     def tofile(self, path):
         with open(path, "w") as fob:
@@ -181,7 +184,7 @@ class Backup:
                 mysql.backup(extras.myfs, extras.etc.mysql,
                              limits=conf.overrides.mydb, callback=mysql.cb_print() if self.verbose else None)
 
-            if pgsql.PgsqlService.is_running():
+            if not conf.get("native_postgresql") and pgsql.PgsqlService.is_running():
                 self._log("\n" + fmt_title("Serializing PgSQL databases to " + extras.pgfs, '-'))
                 pgsql.backup(extras.pgfs, conf.overrides.pgdb, callback=pgsql.cb_print() if self.verbose else None)
 
@@ -190,7 +193,8 @@ class Backup:
             print(s)
 
     def __init__(self, profile, overrides,
-                 skip_files=False, skip_packages=False, skip_database=False, resume=False, verbose=True, extras_root="/"):
+                 skip_files=False, skip_packages=False, skip_database=False, resume=False, verbose=True, extras_root="/",
+                 native_postgresql=False):
 
         self.verbose = verbose
 
@@ -206,11 +210,11 @@ class Backup:
                                  overrides,
                                  skip_files,
                                  skip_packages,
-                                 skip_database)
+                                 skip_database, native_postgresql)
 
         saved_backup_conf = BackupConf.fromfile(extras_paths.backup_conf)
 
-        if backup_conf != saved_backup_conf:
+        if backup_conf != saved_backup_conf or (native_postgresql and lexists(extras_paths.pgfs)):
             resume = False
 
         if not resume:

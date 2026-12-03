@@ -154,6 +154,13 @@ and matching hook in its protected rollback directory and calls that hook with
 identifies the private participant directory for destination recovery data.
 Simulation does not register or prepare a participant.
 
+A rollback participant that owns the appliance's PostgreSQL cluster can set
+``native_postgresql`` to true. Its hooks must verify the supported databases and
+roles on both appliances and manage their own backup, restore and rollback.
+TKLBAM records this mode in the backup and delegates PostgreSQL data entirely
+to the participant. Restore requires the signed capability and rejects archives
+that contain generic PostgreSQL data. MySQL retains its usual behavior.
+
 The normal rollback command verifies the retained signatures and digest, runs
 the generic rollback, and invokes the retained hook with ``restore rollback``.
 A failed participant keeps its state for retry. Generic rollback completion is

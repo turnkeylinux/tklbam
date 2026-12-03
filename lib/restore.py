@@ -112,7 +112,8 @@ class Restore:
                 ancestor = dirname(ancestor)
         return ancestors
 
-    def __init__(self, backup_extract_path, limits=[], rollback=True, simulate=False, protected_paths=(), preserve_previous=False):
+    def __init__(self, backup_extract_path, limits=[], rollback=True, simulate=False, protected_paths=(),
+                 preserve_previous=False, native_postgresql=False):
         self.extras = backup.ExtrasPaths(backup_extract_path)
         if not isdir(self.extras.path):
             raise self.Error("illegal backup_extract_path: can't find '%s'" % self.extras.path)
@@ -125,6 +126,13 @@ class Restore:
                 self.conf = AttrDict(json.loads(fob.read()))
         else:
             self.conf = None
+
+        if native_postgresql and (lexists(self.extras.pgfs) or
+                                  not self.conf or self.conf.get("native_postgresql") is not True):
+            raise self.Error("This profile requires a native PostgreSQL backup without generic PostgreSQL data")
+        if not native_postgresql and self.conf and self.conf.get("native_postgresql"):
+            raise self.Error("This backup requires a signed native PostgreSQL recovery profile")
+        self.native_postgresql = native_postgresql
 
         self.profile_protected_paths = tuple(protected_paths)
         if lexists(join(Rollback.PATH, "participant")) or lexists(Rollback.PATH + ".previous"):
@@ -139,7 +147,10 @@ class Restore:
             return
 
         if self.rollback:
-            self.rollback.save_database()
+            if self.native_postgresql:
+                self.rollback.save_database(skip_postgresql=True)
+            else:
+                self.rollback.save_database()
 
         if exists(self.extras.myfs):
 

@@ -384,14 +384,15 @@ class Rollback:
             for package in packages:
                 fob.write(package + "\n")
 
-    def save_database(self):
+    def save_database(self, skip_postgresql=False):
         try:
             mysql.backup(self.paths.myfs, self.paths.etc.mysql)
         except mysql.Error:
             pass
 
-        try:
-            pgsql.backup(self.paths.pgfs)
-        except pgsql.Error:
-            pass
+        if not skip_postgresql:
+            try:
+                pgsql.backup(self.paths.pgfs)
+            except pgsql.Error:
+                pass
 

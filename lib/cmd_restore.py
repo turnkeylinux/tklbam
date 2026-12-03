@@ -561,6 +561,8 @@ def main():
                 restore_options['preserve_previous'] = True
             if protected:
                 restore_options['protected_paths'] = protected
+            if capabilities.get('native_postgresql'):
+                restore_options['native_postgresql'] = True
             restore = Restore(backup_extract_path, **restore_options)
 
             if capabilities.get('rollback_participant') and not opt_simulate:
