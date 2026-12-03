@@ -20,7 +20,7 @@ override_dh_auto_test:
 	TKLBAM_REGISTRY=$$(mktemp -d); \
 	trap 'rm -rf "$$TKLBAM_REGISTRY"' EXIT; \
 	export TKLBAM_REGISTRY PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=lib; \
-	for test in profile_hooks restore_identity plan_limit connection profile_defer port_formats; do \
+	for test in profile_hooks restore_identity plan_limit connection profile_defer port_formats participant_rollback; do \
 		python3 "tests/$$test.py" -v; \
 	done; \
 	python3 tests/database_backup.py ProcessBoundaryTest.test_mariadb_sandbox_preamble_preserves_first_database -v
