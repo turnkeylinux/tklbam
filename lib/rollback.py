@@ -10,6 +10,7 @@
 #
 import os
 import errno
+import fcntl
 import sys
 import subprocess
 from os.path import *
@@ -60,7 +61,47 @@ class Rollback:
         return True
 
     @classmethod
+    def _write_marker(cls, path):
+        tmp = path + '.tmp'
+        with open(tmp, 'w') as stream:
+            stream.write('complete\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+        cls._sync_dir(dirname(path))
+
+    @classmethod
+    def resume_rollback_handoff(cls, path=PATH):
+        """Make a retained predecessor available after completed rollback."""
+        previous = path + '.previous'
+        marker = 'rollback-handoff'
+        old_marker = join(previous, marker)
+        new_marker = join(path, marker)
+        if not (lexists(old_marker) or lexists(new_marker)):
+            return False
+
+        # A retry may race the original handoff after the marker is durable.
+        parent = os.open(dirname(path), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(parent, fcntl.LOCK_EX)
+            if cls._marker(old_marker):
+                if islink(previous):
+                    raise Error("Invalid prior recovery directory " + previous)
+                if lexists(path):
+                    shutil.rmtree(path)
+                os.rename(previous, path)
+                os.fsync(parent)
+            elif not cls._marker(new_marker):
+                return False
+            os.unlink(new_marker)
+            cls._sync_dir(path)
+            return True
+        finally:
+            os.close(parent)
+
+    @classmethod
     def create(cls, path=PATH, preserve_existing=False):
+        cls.resume_rollback_handoff(path)
         previous = path + '.previous'
         participant = join(path, 'participant')
         committed = cls._marker(join(path, 'restore-complete')) if exists(path) else False
@@ -101,14 +142,7 @@ class Rollback:
         if lexists(participant):
             import hooks
             hooks.verify_participant(participant, hooks.Hooks.PROFILE_KEYRING)
-        marker = join(path, 'restore-complete')
-        tmp = marker + '.tmp'
-        with open(tmp, 'w') as stream:
-            stream.write('complete\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp, marker)
-        self._sync_dir(path)
+        self._write_marker(join(path, 'restore-complete'))
         if lexists(previous):
             shutil.rmtree(previous)
             self._sync_dir(dirname(path))
@@ -245,7 +279,10 @@ class Rollback:
             pgsql.restore(self.paths.pgfs)
 
     def rollback(self):
-        participant = join(str(self.paths), 'participant')
+        path = str(self.paths)
+        if self.resume_rollback_handoff(path):
+            return
+        participant = join(path, 'participant')
         enabled = lexists(participant)
         lock = None
         try:
@@ -294,7 +331,14 @@ class Rollback:
                         os.environ.pop('TKLBAM_ROLLBACK_DIR', None)
                     else:
                         os.environ['TKLBAM_ROLLBACK_DIR'] = previous
-            shutil.rmtree(self.paths)
+            previous = path + '.previous'
+            if lexists(previous):
+                if not isdir(previous) or islink(previous):
+                    raise Error("Invalid prior recovery directory " + previous)
+                self._write_marker(join(previous, 'rollback-handoff'))
+                self.resume_rollback_handoff(path)
+            else:
+                shutil.rmtree(self.paths)
         finally:
             if lock is not None:
                 os.close(lock)

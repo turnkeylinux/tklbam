@@ -58,6 +58,9 @@ def main():
     try:
         rollback = Rollback()
     except Rollback.Error:
+        if Rollback.resume_rollback_handoff():
+            print("The previous recovery point is available again.")
+            return
         fatal("nothing to rollback")
 
     if not opt_force:

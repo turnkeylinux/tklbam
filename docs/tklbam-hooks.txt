@@ -160,6 +160,7 @@ A failed participant keeps its state for retry. Generic rollback completion is
 recorded so a participant retry does not repeat completed generic work. A previous rollback is retained as ``tklbam-rollback.previous`` until the
 new restore completes and its completion marker is durable. A later restore
 may then replace the completed rollback. If the new restore is interrupted or
-fails, both recovery records are retained for inspection. The generic rollback
+fails, both recovery records are retained. Successfully rolling back that
+restore makes the previous recovery point available again. The generic rollback
 phases retain their existing interruption behavior; an interruption within one
 of those phases may require inspection.

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from concurrent.futures import ThreadPoolExecutor
 
 import profile_hooks as fixture
 fixture.pylib.__path__ = [str(Path(__file__).resolve().parents[1] / 'lib' / 'pylib')]
@@ -125,6 +126,67 @@ class ParticipantRollbackTest(unittest.TestCase):
             self.assertTrue((self.root / 'rollback.previous' / 'participant' / 'hook').exists())
             later.commit_restore()
             self.assertFalse((self.root / 'rollback.previous').exists())
+
+    def test_successful_rollback_reattaches_previous_signed_participant(self):
+        self.register()
+        current = self.root / 'rollback'
+        retained = current / 'participant' / 'recovery-data'
+        retained.write_text('prior recovery')
+        with patch.object(fixture.hooks, '_verify_profile_hooks'):
+            self.rb.commit_restore()
+            later = Rollback.create(str(current))
+        self.rb = later
+        self.register()
+        with patch.object(fixture.hooks, '_verify_profile_hooks'), \
+             patch.object(fixture.hooks.Hooks, 'acquire_operation_lock', return_value=None), \
+             patch.object(fixture.hooks, '_run_hooks') as run:
+            later.rollback()
+            self.assertEqual(run.call_args.args[1], ('restore', 'rollback'))
+            self.assertEqual(retained.read_text(), 'prior recovery')
+            self.assertFalse((self.root / 'rollback.previous').exists())
+            prior = Rollback(str(current))
+            prior.rollback()
+            self.assertFalse(current.exists())
+
+    def test_handoff_resumes_after_removal_without_replaying_rollback(self):
+        current = self.root / 'rollback'
+        (current / 'recovery-data').write_text('prior recovery')
+        interrupted = Rollback.create(str(current), preserve_existing=True)
+        with patch('rollback.os.rename', side_effect=InterruptedError('interrupted during handoff')):
+            with self.assertRaises(InterruptedError):
+                interrupted.rollback()
+        self.assertFalse(current.exists())
+        self.assertTrue(Rollback.resume_rollback_handoff(str(current)))
+        self.assertEqual((current / 'recovery-data').read_text(), 'prior recovery')
+        self.assertFalse(Rollback.resume_rollback_handoff(str(current)))
+
+    def test_concurrent_handoff_retries_preserve_recovery_directory(self):
+        current = self.root / 'rollback'
+        (current / 'recovery-data').write_text('prior recovery')
+        Rollback.create(str(current), preserve_existing=True)
+        (self.root / 'rollback.previous' / 'rollback-handoff').write_text('complete\n')
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            results = list(executor.map(Rollback.resume_rollback_handoff, [str(current)] * 8))
+        self.assertEqual(sum(results), 1)
+        self.assertEqual((current / 'recovery-data').read_text(), 'prior recovery')
+
+    def test_handoff_resumes_after_reattachment_without_removing_prior(self):
+        current = self.root / 'rollback'
+        (current / 'recovery-data').write_text('prior recovery')
+        interrupted = Rollback.create(str(current), preserve_existing=True)
+        real_unlink = os.unlink
+
+        def interrupt_handoff(path, *args, **kwargs):
+            if Path(path) == current / 'rollback-handoff':
+                raise InterruptedError('interrupted during marker removal')
+            return real_unlink(path, *args, **kwargs)
+
+        with patch('rollback.os.unlink', side_effect=interrupt_handoff):
+            with self.assertRaises(InterruptedError):
+                interrupted.rollback()
+        self.assertTrue(Rollback.resume_rollback_handoff(str(current)))
+        self.assertEqual((current / 'recovery-data').read_text(), 'prior recovery')
+        self.assertFalse(Rollback.resume_rollback_handoff(str(current)))
 
     def test_real_signed_participant_survives_profile_removal_and_rolls_back(self):
         home = self.root / 'gnupg'
