@@ -157,9 +157,9 @@ Simulation does not register or prepare a participant.
 The normal rollback command verifies the retained signatures and digest, runs
 the generic rollback, and invokes the retained hook with ``restore rollback``.
 A failed participant keeps its state for retry. Generic rollback completion is
-recorded so a participant retry does not repeat completed generic work. A
-previous rollback directory is retained as ``tklbam-rollback.previous``; while
-it exists a new rollback allocation stops rather than overwrite it. An
-administrator must preserve and resolve that prior recovery state before the
-next allocation. The generic rollback phases retain their existing interruption
-behavior; an interruption within one of those phases may require inspection.
+recorded so a participant retry does not repeat completed generic work. A previous rollback is retained as ``tklbam-rollback.previous`` until the
+new restore completes and its completion marker is durable. A later restore
+may then replace the completed rollback. If the new restore is interrupted or
+fails, both recovery records are retained for inspection. The generic rollback
+phases retain their existing interruption behavior; an interruption within one
+of those phases may require inspection.

@@ -43,26 +43,75 @@ class Rollback:
                   'pending_files', 'moved_files',
                   'newpkgs', 'myfs', 'pgfs' ]
 
+    @staticmethod
+    def _sync_dir(path):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _marker(path):
+        if not lexists(path):
+            return False
+        if islink(path) or not isfile(path):
+            raise Error("Invalid restore completion marker " + path)
+        return True
+
     @classmethod
     def create(cls, path=PATH, preserve_existing=False):
         previous = path + '.previous'
+        participant = join(path, 'participant')
+        committed = cls._marker(join(path, 'restore-complete')) if exists(path) else False
         if lexists(previous):
-            raise Error("Previous rollback retained at " + previous)
-        if lexists(join(path, "participant")):
-            raise Error("Unfinished participant rollback retained at " + path)
+            if not committed:
+                raise Error("Interrupted restore retains previous rollback at " + previous)
+            if lexists(participant):
+                import hooks
+                hooks.verify_participant(participant, hooks.Hooks.PROFILE_KEYRING)
+            shutil.rmtree(previous)
+            cls._sync_dir(dirname(path))
+        if lexists(participant):
+            if not committed:
+                raise Error("Unfinished participant rollback retained at " + path)
+            import hooks
+            hooks.verify_participant(participant, hooks.Hooks.PROFILE_KEYRING)
+            preserve_existing = True
         if exists(path):
             if preserve_existing:
                 os.rename(path, previous)
+                cls._sync_dir(dirname(path))
             else:
                 shutil.rmtree(path)
         os.makedirs(path)
         os.chmod(path, 0o700)
-
         self = cls(path)
-
         os.mkdir(self.paths.etc)
         os.mkdir(self.paths.originals)
         return self
+
+    def commit_restore(self):
+        """Publish a completed restore before retiring its predecessor."""
+        path = str(self.paths)
+        participant = join(path, 'participant')
+        previous = path + '.previous'
+        if not lexists(participant) and not lexists(previous):
+            return
+        if lexists(participant):
+            import hooks
+            hooks.verify_participant(participant, hooks.Hooks.PROFILE_KEYRING)
+        marker = join(path, 'restore-complete')
+        tmp = marker + '.tmp'
+        with open(tmp, 'w') as stream:
+            stream.write('complete\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, marker)
+        self._sync_dir(path)
+        if lexists(previous):
+            shutil.rmtree(previous)
+            self._sync_dir(dirname(path))
 
     def __init__(self, path=PATH):
         """deletes path if it exists and creates it if it doesn't"""

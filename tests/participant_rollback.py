@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -99,8 +100,71 @@ class ParticipantRollbackTest(unittest.TestCase):
         (old / 'data').write_text('prior recovery')
         Rollback.create(str(old), preserve_existing=True)
         self.assertEqual((self.root / 'old.previous' / 'data').read_text(), 'prior recovery')
-        with self.assertRaisesRegex(Rollback.Error, 'Previous rollback retained'):
+        with self.assertRaisesRegex(Rollback.Error, 'Interrupted restore retains previous rollback'):
             Rollback.create(str(old))
+
+    def test_committed_restore_preserves_predecessor_until_next_commit(self):
+        self.register()
+        with patch.object(fixture.hooks, '_verify_profile_hooks'):
+            self.rb.commit_restore()
+            self.assertTrue((self.root / 'rollback' / 'restore-complete').is_file())
+            later = Rollback.create(str(self.root / 'rollback'))
+            self.assertTrue((self.root / 'rollback.previous' / 'participant' / 'hook').is_file())
+            later.commit_restore()
+            self.assertFalse((self.root / 'rollback.previous').exists())
+            self.assertTrue((self.root / 'rollback' / 'restore-complete').is_file())
+            Rollback.create(str(self.root / 'rollback'))
+
+    def test_interrupted_commit_keeps_previous_until_verified_resume(self):
+        self.register()
+        with patch.object(fixture.hooks, '_verify_profile_hooks'):
+            self.rb.commit_restore()
+            later = Rollback.create(str(self.root / 'rollback'))
+            with self.assertRaisesRegex(Rollback.Error, 'Interrupted restore'):
+                Rollback.create(str(self.root / 'rollback'))
+            self.assertTrue((self.root / 'rollback.previous' / 'participant' / 'hook').exists())
+            later.commit_restore()
+            self.assertFalse((self.root / 'rollback.previous').exists())
+
+    def test_real_signed_participant_survives_profile_removal_and_rolls_back(self):
+        home = self.root / 'gnupg'
+        home.mkdir(mode=0o700)
+        env = dict(os.environ, GNUPGHOME=str(home))
+        gpg = ['gpg', '--batch', '--no-tty', '--pinentry-mode', 'loopback', '--passphrase', '']
+        subprocess.run(gpg + ['--quick-generate-key', 'Offline Fixture <fixture@example.test>', 'ed25519', 'sign', '0'],
+                       env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        keyring = self.root / 'profile-keyring.gpg'
+        with keyring.open('wb') as out:
+            subprocess.run(gpg + ['--export', 'fixture@example.test'], env=env, check=True, stdout=out)
+        self.script.write_text('#!/bin/sh\nprintf "%s %s\\n" "$1" "$2" >> "$PARTICIPANT_TEST_LOG"\n')
+        os.environ['PARTICIPANT_TEST_LOG'] = str(self.root / 'participant-calls')
+        self.addCleanup(os.environ.pop, 'PARTICIPANT_TEST_LOG', None)
+        self.cap['rollback_participant']['sha256'] = hashlib.sha256(self.script.read_bytes()).hexdigest()
+        (self.profile / 'capabilities.json').write_text(json.dumps(self.cap))
+        for name in ('native', 'capabilities.json'):
+            subprocess.run(gpg + ['--yes', '--detach-sign', '--output', str(self.profile / (name + '.sig')), str(self.profile / name)],
+                           env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        def real_exec(path, *args):
+            subprocess.check_call([path, *args])
+        dispatcher = fixture.hooks.Hooks('restore')
+        dispatcher.PROFILE_KEYRING = str(keyring)
+        with patch.object(fixture.hooks.executil, 'system', side_effect=real_exec), \
+             patch.object(fixture.hooks.Hooks, 'PROFILE_KEYRING', str(keyring)), \
+             patch.object(fixture.hooks.Hooks, 'OPERATION_LOCK_DIR', str(self.root)):
+            capabilities = dispatcher.restore_capabilities()
+            dispatcher.register_participant(self.rb, capabilities)
+            retained = self.root / 'rollback' / 'participant' / 'capabilities.json'
+            original = retained.read_bytes()
+            retained.write_bytes(original + b' ')
+            with self.assertRaises(fixture.hooks.HookError):
+                self.rb.commit_restore()
+            retained.write_bytes(original)
+            self.rb.commit_restore()
+            shutil.rmtree(self.profile.parent)
+            self.rb.rollback()
+        self.assertFalse((self.root / 'rollback').exists())
+        self.assertEqual((self.root / 'participant-calls').read_text().splitlines(), ['restore prepare', 'restore rollback'])
+        os.environ.pop('TKLBAM_ROLLBACK_DIR', None)
 
     def test_invalid_signature_prevents_generic_rollback(self):
         self.register()

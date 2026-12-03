@@ -547,8 +547,9 @@ def main():
             if capabilities.get('preflight_hook', False):
                 hooks.restore.preflight(extras_paths.path)
 
-            if capabilities.get('rollback_participant') and no_rollback:
-                raise ValueError('This profile requires rollback protection')
+            if no_rollback and not opt_simulate and (capabilities.get('rollback_participant') or
+                    lexists(join(Rollback.PATH, 'participant')) or lexists(Rollback.PATH + '.previous')):
+                raise ValueError('Participant recovery requires rollback protection')
 
             # An opted-in simulation must not replace the existing rollback state.
             restore_options = dict(limits=opt_limits,
@@ -596,6 +597,8 @@ def main():
 
             print()
             hooks.restore.post()
+            if restore.rollback:
+                restore.rollback.commit_restore()
 
         except:
             if hook_started and capabilities.get("failure_hook", False):
