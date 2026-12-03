@@ -112,7 +112,7 @@ class Restore:
                 ancestor = dirname(ancestor)
         return ancestors
 
-    def __init__(self, backup_extract_path, limits=[], rollback=True, simulate=False, protected_paths=()):
+    def __init__(self, backup_extract_path, limits=[], rollback=True, simulate=False, protected_paths=(), preserve_previous=False):
         self.extras = backup.ExtrasPaths(backup_extract_path)
         if not isdir(self.extras.path):
             raise self.Error("illegal backup_extract_path: can't find '%s'" % self.extras.path)
@@ -127,8 +127,10 @@ class Restore:
             self.conf = None
 
         self.profile_protected_paths = tuple(protected_paths)
+        if lexists(join(Rollback.PATH, "participant")) or lexists(Rollback.PATH + ".previous"):
+            self.profile_protected_paths += (Rollback.PATH, Rollback.PATH + ".previous", "/usr/share/tklbam/profile-keyring.gpg")
         self.simulate = simulate
-        self.rollback = Rollback.create() if rollback else None
+        self.rollback = (Rollback.create(preserve_existing=True) if preserve_previous else Rollback.create()) if rollback else None
         self.limits = conf.Limits(limits)
         self.backup_extract_path = backup_extract_path
 

@@ -44,9 +44,17 @@ class Rollback:
                   'newpkgs', 'myfs', 'pgfs' ]
 
     @classmethod
-    def create(cls, path=PATH):
+    def create(cls, path=PATH, preserve_existing=False):
+        previous = path + '.previous'
+        if lexists(previous):
+            raise Error("Previous rollback retained at " + previous)
+        if lexists(join(path, "participant")):
+            raise Error("Unfinished participant rollback retained at " + path)
         if exists(path):
-            shutil.rmtree(path)
+            if preserve_existing:
+                os.rename(path, previous)
+            else:
+                shutil.rmtree(path)
         os.makedirs(path)
         os.chmod(path, 0o700)
 
@@ -188,19 +196,59 @@ class Rollback:
             pgsql.restore(self.paths.pgfs)
 
     def rollback(self):
-        exceptions = 0
-        for method in (self.rollback_database, self.rollback_files, self.rollback_new_packages):
-            try:
-                method()
-            except:
-                exceptions += 1
-                print("error: %s raised an exception:" % method.__name__, file=sys.stderr)
-                traceback.print_exc(file=sys.stderr)
-
-        if exceptions:
-            raise Error("caught %d exceptions during rollback; retained %s" %
-                        (exceptions, self.paths))
-        shutil.rmtree(self.paths)
+        participant = join(str(self.paths), 'participant')
+        enabled = lexists(participant)
+        lock = None
+        try:
+            if enabled:
+                import hooks
+                if not isdir(participant) or islink(participant):
+                    raise Error("Invalid rollback participant directory")
+                capabilities = hooks.verify_participant(participant, hooks.Hooks.PROFILE_KEYRING)
+                lock = hooks.Hooks('restore').acquire_operation_lock(capabilities)
+            completed = join(participant, 'generic-complete')
+            if enabled and lexists(completed) and (islink(completed) or not isfile(completed)):
+                raise Error('Invalid rollback completion marker')
+            if not enabled or not isfile(completed):
+                exceptions = 0
+                for method in (self.rollback_database, self.rollback_files, self.rollback_new_packages):
+                    try:
+                        method()
+                    except:
+                        exceptions += 1
+                        print("error: %s raised an exception:" % method.__name__, file=sys.stderr)
+                        traceback.print_exc(file=sys.stderr)
+                if exceptions:
+                    raise Error("caught %d exceptions during rollback; retained %s" %
+                                (exceptions, self.paths))
+                if enabled:
+                    tmp = completed + '.tmp'
+                    with open(tmp, 'w') as stream:
+                        stream.write('complete\n')
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(tmp, completed)
+                    fd = os.open(participant, os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
+            if enabled:
+                # Verify again after generic rollback, which may restore system files.
+                hooks.verify_participant(participant, hooks.Hooks.PROFILE_KEYRING)
+                previous = os.environ.get('TKLBAM_ROLLBACK_DIR')
+                os.environ['TKLBAM_ROLLBACK_DIR'] = participant
+                try:
+                    hooks._run_hooks([join(participant, 'hook')], ('restore', 'rollback'))
+                finally:
+                    if previous is None:
+                        os.environ.pop('TKLBAM_ROLLBACK_DIR', None)
+                    else:
+                        os.environ['TKLBAM_ROLLBACK_DIR'] = previous
+            shutil.rmtree(self.paths)
+        finally:
+            if lock is not None:
+                os.close(lock)
 
     def save_files(self, changes, overlay_path):
         for fname in ("passwd", "group"):

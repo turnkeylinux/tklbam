@@ -3,6 +3,8 @@ import json
 import fcntl
 import re
 import stat
+import hashlib
+import shutil
 import subprocess
 from os.path import *
 
@@ -60,6 +62,33 @@ def _run_hooks(paths, args):
             raise HookError("`%s %s` non-zero exitcode (%d)" % \
                             (fpath, " ".join(args), e.exitcode))
 
+def verify_participant(directory, keyring):
+    """Authenticate fixed transaction-owned paths before executing anything."""
+    for name in ('capabilities.json', 'capabilities.json.sig', 'hook', 'hook.sig'):
+        path = join(directory, name)
+        if not isfile(path) or islink(path):
+            raise HookError("Invalid retained rollback participant")
+    capability = join(directory, 'capabilities.json')
+    hook = join(directory, 'hook')
+    _verify_profile_hooks([capability, hook], keyring)
+    try:
+        with open(capability) as stream:
+            data = json.load(stream)
+        participant = data['rollback_participant']
+        digest = participant['sha256']
+        name = participant['name']
+        lock = data['operation_lock']
+        if (not isinstance(name, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}', name) or
+                not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest) or
+                not isinstance(lock, str) or not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', lock) or len(lock) > 64):
+            raise ValueError('invalid identity')
+        with open(hook, 'rb') as stream:
+            if hashlib.sha256(stream.read()).hexdigest() != digest:
+                raise ValueError('digest mismatch')
+    except (KeyError, TypeError, ValueError, OSError) as error:
+        raise HookError("Invalid retained rollback participant: %s" % error)
+    return data
+
 class Hooks:
     """
     Backup hook invocation:
@@ -110,12 +139,21 @@ class Hooks:
                 data = json.load(stream)
         except (OSError, ValueError) as error:
             raise HookError("Invalid profile capabilities: %s" % error)
-        supported = {"strict_postgresql", "failure_hook", "operation_lock", "protected_paths", "preflight_hook"}
+        supported = {"strict_postgresql", "failure_hook", "operation_lock", "protected_paths", "preflight_hook", "rollback_participant"}
         if not isinstance(data, dict) or not data or not set(data) <= supported:
             raise HookError("Unsupported profile capabilities")
         for key in ("strict_postgresql", "failure_hook", "preflight_hook"):
             if key in data and data[key] is not True:
                 raise HookError("Unsupported profile capabilities")
+        if "rollback_participant" in data:
+            participant = data["rollback_participant"]
+            if (not isinstance(participant, dict) or set(participant) != {"name", "sha256"} or
+                    not isinstance(participant["name"], str) or
+                    not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", participant["name"]) or
+                    not isinstance(participant["sha256"], str) or
+                    not re.fullmatch(r"[0-9a-f]{64}", participant["sha256"]) or
+                    not data.get("operation_lock") or not data.get("preflight_hook")):
+                raise HookError("Invalid rollback participant")
         if "operation_lock" in data and (not isinstance(data["operation_lock"], str) or
                 not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", data["operation_lock"]) or
                 len(data["operation_lock"]) > 64):
@@ -152,6 +190,41 @@ class Hooks:
                 raise
         except OSError as error:
             raise HookError("Cannot acquire profile operation lock: %s" % error)
+
+    def register_participant(self, rollback, capabilities):
+        """Retain only the signed installed profile's declared participant."""
+        participant = capabilities["rollback_participant"]
+        source = join(registry.profile, self.BASENAME)
+        source_hook = join(source, participant["name"])
+        if not isfile(source_hook) or islink(source_hook) or not os.access(source_hook, os.X_OK):
+            raise HookError("Invalid installed rollback participant")
+        _verify_profile_hooks([source_hook], self.PROFILE_KEYRING)
+        with open(source_hook, 'rb') as stream:
+            if hashlib.sha256(stream.read()).hexdigest() != participant['sha256']:
+                raise HookError("Rollback participant digest mismatch")
+        target = join(str(rollback.paths), 'participant')
+        os.mkdir(target, 0o700)
+        for src, dst in ((join(source, 'capabilities.json'), 'capabilities.json'),
+                         (join(source, 'capabilities.json.sig'), 'capabilities.json.sig'),
+                         (source_hook, 'hook'), (source_hook + '.sig', 'hook.sig')):
+            dest = join(target, dst)
+            shutil.copyfile(src, dest)
+            with open(dest, 'rb') as retained:
+                os.fsync(retained.fileno())
+        os.chmod(join(target, 'hook'), 0o700)
+        fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        fd = os.open(str(rollback.paths), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        verify_participant(target, self.PROFILE_KEYRING)
+        os.environ['TKLBAM_ROLLBACK_DIR'] = target
+        _run_hooks([join(target, 'hook')], (self.name, 'prepare'))
 
     def strict_postgresql(self):
         return self.restore_capabilities().get("strict_postgresql", False)

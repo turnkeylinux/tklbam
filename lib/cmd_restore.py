@@ -145,6 +145,7 @@ import shlex
 
 from os.path import *
 from restore import Restore
+from rollback import Rollback
 import py2_duplicity as duplicity
 
 from pylib.stdtrap import UnitedStdTrap
@@ -546,13 +547,23 @@ def main():
             if capabilities.get('preflight_hook', False):
                 hooks.restore.preflight(extras_paths.path)
 
+            if capabilities.get('rollback_participant') and no_rollback:
+                raise ValueError('This profile requires rollback protection')
+
             # An opted-in simulation must not replace the existing rollback state.
             restore_options = dict(limits=opt_limits,
                                    rollback=not (no_rollback or (opt_simulate and capabilities)),
                                    simulate=opt_simulate)
-            if capabilities.get('protected_paths'):
-                restore_options['protected_paths'] = capabilities['protected_paths']
+            protected = list(capabilities.get('protected_paths', ()))
+            if capabilities.get('rollback_participant'):
+                protected.extend((Rollback.PATH, Rollback.PATH + '.previous', hooks.Hooks.PROFILE_KEYRING))
+                restore_options['preserve_previous'] = True
+            if protected:
+                restore_options['protected_paths'] = protected
             restore = Restore(backup_extract_path, **restore_options)
+
+            if capabilities.get('rollback_participant') and not opt_simulate:
+                hooks.restore.register_participant(restore.rollback, capabilities)
 
             if restore.conf:
                 os.environ['TKLBAM_RESTORE_PROFILE_ID'] = restore.conf.profile_id
