@@ -137,6 +137,7 @@ import atexit
 import os
 import sys
 import getopt
+import json
 
 from string import Template
 import re
@@ -512,7 +513,21 @@ def main():
         else:
             trap = None
 
+        capabilities = {}
+        profile_lock = None
+        hook_started = False
         try:
+            capabilities = hooks.restore.restore_capabilities()
+            profile_lock = hooks.restore.acquire_operation_lock(capabilities)
+            if capabilities:
+                os.environ['TKLBAM_RESTORE_CAPABILITIES'] = json.dumps(capabilities)
+                os.environ['TKLBAM_RESTORE_CONTEXT'] = json.dumps({
+                    'version': 1, 'skip_files': skip_files, 'skip_database': skip_database,
+                    'skip_packages': skip_packages, 'simulate': opt_simulate,
+                    'no_rollback': no_rollback, 'limits': opt_limits,
+                })
+            strict_postgresql = capabilities.get("strict_postgresql", False)
+            hook_started = True
             hooks.restore.pre()
 
             if not backup_extract_path:
@@ -528,7 +543,16 @@ def main():
             if not silent:
                 print(fmt_title("Restoring system from backup extract at " + backup_extract_path))
 
-            restore = Restore(backup_extract_path, limits=opt_limits, rollback=not no_rollback, simulate=opt_simulate)
+            if capabilities.get('preflight_hook', False):
+                hooks.restore.preflight(extras_paths.path)
+
+            # An opted-in simulation must not replace the existing rollback state.
+            restore_options = dict(limits=opt_limits,
+                                   rollback=not (no_rollback or (opt_simulate and capabilities)),
+                                   simulate=opt_simulate)
+            if capabilities.get('protected_paths'):
+                restore_options['protected_paths'] = capabilities['protected_paths']
+            restore = Restore(backup_extract_path, **restore_options)
 
             if restore.conf:
                 os.environ['TKLBAM_RESTORE_PROFILE_ID'] = restore.conf.profile_id
@@ -554,12 +578,20 @@ def main():
                 restore.files()
 
             if not skip_database:
-                restore.database()
+                if strict_postgresql:
+                    restore.database(strict_postgresql=True)
+                else:
+                    restore.database()
 
             print()
             hooks.restore.post()
 
         except:
+            if hook_started and capabilities.get("failure_hook", False):
+                try:
+                    hooks.restore.failure()
+                except Exception as error:
+                    print("restore failure hook failed: %s" % error, file=sys.stderr)
             if trap:
                 log_fh.write("\n")
                 traceback.print_exc(file=log_fh)
@@ -567,6 +599,8 @@ def main():
             raise
 
         finally:
+            if profile_lock is not None:
+                os.close(profile_lock)
             if trap:
                 sys.stdout.flush()
                 sys.stderr.flush()

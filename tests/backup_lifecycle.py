@@ -49,7 +49,11 @@ def child(mode, path):
         def updated_backup(self, address):
             event('updated')
     command.hub_backups = lambda: Hub()
-    command.hooks.backup.pre = lambda: None
+    def capture_backup_context():
+        with open(os.path.join(path, 'backup-context'), 'w') as stream:
+            stream.write(os.environ.get('TKLBAM_BACKUP_CONTEXT', ''))
+    command.hooks.backup.pre = capture_backup_context
+    command.hooks.backup.profile_capabilities = lambda: {'failure_hook': True}
     command.hooks.backup.inspect = lambda path: None
     command.hooks.backup.post = lambda: None
     source = os.path.join(path, 'source')
@@ -107,6 +111,14 @@ def child(mode, path):
         def unexpected_init():
             raise AssertionError('simulation initialized the Hub connection')
         cmd_init.main = unexpected_init
+    if mode in ('simulate-profile-error', 'simulate-legacy-error'):
+        command.hooks.backup.profile_capabilities = lambda: (
+            {'failure_hook': True} if mode == 'simulate-profile-error' else {})
+        def fail_pre():
+            event('pre')
+            raise RuntimeError('synthetic backup failure')
+        command.hooks.backup.pre = fail_pre
+        command.hooks.backup.failure = lambda: event('failure')
     command.main()
     sys.stdout.flush()
     sys.stderr.flush()
@@ -173,6 +185,18 @@ class BackupLifecycleTests(unittest.TestCase):
                 process.wait()
             if master is not None:
                 os.close(master)
+    def test_failure_notification_is_opt_in_after_pre_hook(self):
+        for mode, expected in (('simulate-profile-error', ['pre', 'failure']),
+                               ('simulate-legacy-error', ['pre'])):
+            result = subprocess.run([sys.executable, __file__, '--child', mode, self.path],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b'synthetic backup failure', result.stderr)
+            with open(os.path.join(self.path, 'events')) as stream:
+                self.assertEqual(stream.read().splitlines(), expected)
+            os.unlink(os.path.join(self.path, 'events'))
+            shutil.rmtree(os.path.join(self.path, 'source'))
+
     def test_closed_webmin_display_still_finalizes_backup_and_log(self):
         self.run_child('closed-display', disconnect=True)
         events = open(os.path.join(self.path, 'events')).read().splitlines()
@@ -188,6 +212,14 @@ class BackupLifecycleTests(unittest.TestCase):
         output = self.run_child('simulate')
         self.assertIn('Completed --simulate:', output)
         self.assertIn('Backup Statistics', output)
+    def test_backup_hooks_receive_exact_selection_context(self):
+        self.run_child('simulate')
+        with open(os.path.join(self.path, 'backup-context')) as stream:
+            context = json.load(stream)
+        self.assertEqual(context, {'version': 1, 'skip_files': True,
+            'skip_database': True, 'skip_packages': True, 'simulate': True,
+            'resume': False, 'overrides': []})
+
     def test_raw_simulation_without_record_preserves_identity_and_resume(self):
         output = self.run_child('simulate-raw')
         self.assertIn('Backup Statistics', output)

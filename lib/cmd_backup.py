@@ -127,6 +127,7 @@ Examples:
 
 """
 import os
+import json
 import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import _init_sys_path
@@ -556,6 +557,9 @@ def main():
                     warn("can't update Hub of backup %s: %s" % ("in progress" if value else "completed", str(e)))
 
         started = False
+        profile_lock = None
+        capabilities = {}
+        hook_started = False
         try:
             check_schedule()
             started = True
@@ -580,6 +584,18 @@ def main():
                          log=_print)
 
             else:
+                capabilities = hooks.backup.profile_capabilities()
+                profile_lock = hooks.backup.acquire_operation_lock(capabilities)
+                if capabilities:
+                    os.environ['TKLBAM_BACKUP_CAPABILITIES'] = json.dumps(capabilities)
+                    os.environ['TKLBAM_BACKUP_CONTEXT'] = json.dumps({
+                        'version': 1, 'skip_files': bool(conf.backup_skip_files),
+                        'skip_database': bool(conf.backup_skip_database),
+                        'skip_packages': bool(conf.backup_skip_packages),
+                        'simulate': bool(opt_simulate), 'resume': bool(opt_resume),
+                        'overrides': list(conf.overrides),
+                    })
+                hook_started = True
                 hooks.backup.pre()
                 extras_root = dump_path if dump_path else "/"
                 if opt_simulate and registry.backup_resume_conf:
@@ -620,6 +636,11 @@ def main():
                         shutil.rmtree(b.extras_paths.path)
 
         except:
+            if hook_started and capabilities.get("failure_hook", False):
+                try:
+                    hooks.backup.failure()
+                except Exception as error:
+                    print("backup failure hook failed: %s" % error, file=sys.stderr)
             if trap:
                 print(file=log_fh)
                 traceback.print_exc(file=log_fh)
@@ -627,6 +648,8 @@ def main():
             raise
 
         finally:
+            if profile_lock is not None:
+                os.close(profile_lock)
             if simulate_path:
                 shutil.rmtree(simulate_path)
             if started:

@@ -60,7 +60,7 @@ def dumpdb(outdir, name, tlimits=[]):
     with open(join(path, FNAME_MANIFEST), "w") as fob:
         fob.write(manifest + "\n")
 
-def restoredb(dbdump, dbname, tlimits=[]):
+def restoredb(dbdump, dbname, tlimits=[], strict=False):
     with open(join(dbdump, FNAME_MANIFEST)) as fob:
         manifest = fob.read().splitlines()
     # remove any malformed entries
@@ -76,10 +76,12 @@ def restoredb(dbdump, dbname, tlimits=[]):
     try:
         command = "tar c %s --to-stdout 2>/dev/null" % " ".join(manifest)
         command += " | pg_restore --create --dbname=postgres --format=tar"
+        if strict:
+            command += " --exit-on-error"
         for (table, sign) in tlimits:
             if sign:
                 command += " --table=" + table
-        command += " | " + su("cd $HOME; psql")
+        command += " | " + su("cd $HOME; psql -v ON_ERROR_STOP=1" if strict else "cd $HOME; psql")
         system("bash", "-o", "pipefail", "-c", command)
 
     finally:
@@ -101,7 +103,7 @@ def pgsql2fs(outdir, limits=[], callback=None):
     with open(join(outdir, FNAME_GLOBALS), "w") as fob:
         fob.write(globals)
 
-def fs2pgsql(outdir, limits=[], callback=None):
+def fs2pgsql(outdir, limits=[], callback=None, strict=False):
     limits = DBLimits(limits)
     for (database, table) in limits.tables:
         if (database, table) not in limits:
@@ -121,7 +123,10 @@ def fs2pgsql(outdir, limits=[], callback=None):
         if callback:
             callback(dbname)
 
-        restoredb(fpath, dbname, limits[dbname])
+        if strict:
+            restoredb(fpath, dbname, limits[dbname], strict=True)
+        else:
+            restoredb(fpath, dbname, limits[dbname])
 
 def cb_print(fh=None):
     if not fh:
@@ -146,9 +151,12 @@ def backup(outdir, limits=[], callback=None):
             shutil.rmtree(outdir)
         raise Error("pgsql backup failed: " + str(e))
 
-def restore(path, limits=[], callback=None):
+def restore(path, limits=[], callback=None, strict=False):
     try:
-        fs2pgsql(path, limits, callback=callback)
+        if strict:
+            fs2pgsql(path, limits, callback=callback, strict=True)
+        else:
+            fs2pgsql(path, limits, callback=callback)
     except Exception as e:
         raise Error("pgsql restore failed: " + str(e))
 

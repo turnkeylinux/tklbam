@@ -1,4 +1,8 @@
 import os
+import json
+import fcntl
+import re
+import stat
 import subprocess
 from os.path import *
 
@@ -90,6 +94,84 @@ class Hooks:
         _verify_profile_hooks(profile_hooks, self.PROFILE_KEYRING)
         _run_hooks(_hook_paths(self.LOCAL_HOOKS), (self.name, state))
         _run_hooks(profile_hooks, (self.name, state))
+
+    def profile_capabilities(self):
+        """Read authenticated optional profile capabilities."""
+        if not registry.profile:
+            return {}
+        path = join(registry.profile, self.BASENAME, "capabilities.json")
+        if not lexists(path) and not lexists(path + ".sig"):
+            return {}
+        if not isfile(path) or islink(path) or os.access(path, os.X_OK):
+            raise HookError("Invalid profile capability file")
+        _verify_profile_hooks([path], self.PROFILE_KEYRING)
+        try:
+            with open(path) as stream:
+                data = json.load(stream)
+        except (OSError, ValueError) as error:
+            raise HookError("Invalid profile capabilities: %s" % error)
+        supported = {"strict_postgresql", "failure_hook", "operation_lock", "protected_paths", "preflight_hook"}
+        if not isinstance(data, dict) or not data or not set(data) <= supported:
+            raise HookError("Unsupported profile capabilities")
+        for key in ("strict_postgresql", "failure_hook", "preflight_hook"):
+            if key in data and data[key] is not True:
+                raise HookError("Unsupported profile capabilities")
+        if "operation_lock" in data and (not isinstance(data["operation_lock"], str) or
+                not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", data["operation_lock"]) or
+                len(data["operation_lock"]) > 64):
+            raise HookError("Unsupported profile operation lock")
+        if "protected_paths" in data:
+            paths = data["protected_paths"]
+            if (not isinstance(paths, list) or not paths or len(paths) > 16 or
+                    any(not isinstance(path, str) or not path.startswith('/') or path == '/' or
+                        normpath(path) != path or '\x00' in path for path in paths) or
+                    len(set(paths)) != len(paths)):
+                raise HookError("Unsupported profile protected paths")
+        return data
+
+    def restore_capabilities(self):
+        return self.profile_capabilities() if self.name == "restore" else {}
+
+    OPERATION_LOCK_DIR = "/run/lock"
+
+    def acquire_operation_lock(self, capabilities):
+        name = capabilities.get("operation_lock")
+        if not name:
+            return None
+        path = join(self.OPERATION_LOCK_DIR, "tklbam-profile-" + name + ".lock")
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                    raise HookError("Untrusted profile operation lock")
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except:
+                os.close(fd)
+                raise
+        except OSError as error:
+            raise HookError("Cannot acquire profile operation lock: %s" % error)
+
+    def strict_postgresql(self):
+        return self.restore_capabilities().get("strict_postgresql", False)
+
+    def failure(self):
+        # New phase is restricted to the explicitly opted-in signed profile.
+        paths = _hook_paths(join(registry.profile, self.BASENAME)) if registry.profile else []
+        _verify_profile_hooks(paths, self.PROFILE_KEYRING)
+        _run_hooks(paths, (self.name, "failure"))
+
+    def preflight(self, extras_path):
+        """Run authenticated profile validation before rollback allocation."""
+        paths = _hook_paths(join(registry.profile, self.BASENAME)) if registry.profile else []
+        _verify_profile_hooks(paths, self.PROFILE_KEYRING)
+        cwd = os.getcwd()
+        os.chdir(extras_path)
+        try:
+            _run_hooks(paths, (self.name, "preflight"))
+        finally:
+            os.chdir(cwd)
 
     def pre(self):
         self._run("pre")

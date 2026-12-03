@@ -53,6 +53,44 @@ Outline of hook invocation in restore process::
     tklbam applies restore to system
     "post" hook
 
+Hook context and profile capabilities
+=====================================
+
+For opted-in profiles, ``TKLBAM_BACKUP_CONTEXT`` is a versioned JSON object containing
+boolean ``skip_files``, ``skip_database``, ``skip_packages``, ``simulate`` and
+``resume`` fields and an ``overrides`` array. During an opted-in restore,
+``TKLBAM_RESTORE_CONTEXT`` has the same skip and simulate fields and a
+``limits`` array and boolean ``no_rollback``. Hooks can reject combinations they cannot safely handle
+before making changes.
+
+A profile can opt into capabilities with a signed, non-executable
+``hooks.d/capabilities.json``. For example::
+
+    {"strict_postgresql": true, "failure_hook": true,
+     "operation_lock": "chatwoot", "preflight_hook": true,
+     "protected_paths": ["/var/lib/turnkey-chatwoot-public"]}
+
+The adjacent detached signature must verify against the packaged profile
+keyring. Each property is optional. Strict PostgreSQL mode propagates
+individual database restore errors; profile hooks must separately verify any
+required roles and credentials. The operation lock serializes backup and
+restore for profiles using the same lock name. Protected paths and their
+ancestors remain unchanged during file restore. Verified capability values are
+available as JSON in ``TKLBAM_BACKUP_CAPABILITIES`` or
+``TKLBAM_RESTORE_CAPABILITIES``.
+
+When failure notification is enabled, signed profile hooks receive
+``backup failure`` or ``restore failure`` after the corresponding operation
+raises after entering its pre-hook. Signed profile hooks receive
+``restore preflight`` when ``preflight_hook`` is enabled, after the extract is
+available but before a rollback directory is created. The working directory is
+the extract extras directory. A nonzero result stops the restore before that
+allocation. This phase is not called for profiles that do not opt in. An
+opted-in simulation does not allocate or replace rollback state. Local hooks retain their existing
+phases. A forced process termination or system failure can prevent
+notification, so recovery state must be durable. The existing ``restore post``
+phase runs after successful restore only.
+
 Example hook
 ============
 

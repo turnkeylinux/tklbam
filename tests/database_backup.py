@@ -282,6 +282,58 @@ class ProcessBoundaryTest(unittest.TestCase):
         finally:
             pgsql.su = original
 
+    def test_strict_postgresql_requests_pg_restore_exit_on_error(self):
+        dump = os.path.join(self.tmp, 'strict-command')
+        os.mkdir(dump)
+        with open(os.path.join(dump, 'manifest.txt'), 'w') as f:
+            f.write('toc.dat\n')
+        calls = []
+        with patch.object(pgsql, 'getoutput', return_value=''), \
+             patch.object(pgsql, 'system', side_effect=lambda *args: calls.append(args)), \
+             patch.object(pgsql, 'su', side_effect=lambda command: command):
+            pgsql.restoredb(dump, 'example', strict=True)
+            self.assertIn('--exit-on-error', calls[-1][-1])
+            self.assertIn('ON_ERROR_STOP=1', calls[-1][-1])
+            pgsql.restoredb(dump, 'example')
+            self.assertNotIn('--exit-on-error', calls[-1][-1])
+            self.assertNotIn('ON_ERROR_STOP=1', calls[-1][-1])
+
+    def test_strict_postgresql_consumer_stops_on_sql_error(self):
+        dump = os.path.join(self.tmp, 'strict-dump')
+        os.mkdir(dump)
+        with open(os.path.join(dump, 'manifest.txt'), 'w') as f:
+            f.write('toc.dat\n')
+        with open(os.path.join(dump, 'toc.dat'), 'w') as f:
+            f.write('fixture')
+        self.executable('pg_restore', 'cat >/dev/null; printf "bad SQL\n"')
+        commands = []
+        def fake_su(command):
+            commands.append(command)
+            if command.startswith('cd '):
+                return 'cat >/dev/null; exit 11' if 'ON_ERROR_STOP=1' in command else 'cat >/dev/null'
+            return 'true'
+        with patch.object(pgsql, 'su', side_effect=fake_su):
+            with self.assertRaises(executil.ExecError):
+                pgsql.restoredb(dump, 'example', strict=True)
+            self.assertIn('cd $HOME; psql -v ON_ERROR_STOP=1', commands)
+            commands.clear()
+            pgsql.restoredb(dump, 'example')
+            self.assertIn('cd $HOME; psql', commands)
+
+    def test_strict_postgresql_failure_propagates_and_legacy_skips(self):
+        runner = restore.Restore.__new__(restore.Restore)
+        runner.extras = AttrDict(myfs=os.path.join(self.tmp, 'missing-mysql'),
+                                 pgfs=os.path.join(self.tmp, 'pgfs'))
+        os.mkdir(runner.extras.pgfs)
+        runner.rollback = None
+        runner.simulate = False
+        runner.limits = AttrDict(pgdb=[], mydb=[])
+        with patch.object(pgsql, 'restore', side_effect=pgsql.Error('fixture failure')), \
+             patch('sys.stdout', new_callable=io.StringIO):
+            runner.database()
+            with self.assertRaises(pgsql.Error):
+                runner.database(strict_postgresql=True)
+
     def test_command_loading_uses_explicit_directory(self):
         commands = os.path.join(self.tmp, 'commands')
         os.mkdir(commands)

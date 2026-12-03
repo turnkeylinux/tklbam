@@ -112,7 +112,7 @@ class Restore:
                 ancestor = dirname(ancestor)
         return ancestors
 
-    def __init__(self, backup_extract_path, limits=[], rollback=True, simulate=False):
+    def __init__(self, backup_extract_path, limits=[], rollback=True, simulate=False, protected_paths=()):
         self.extras = backup.ExtrasPaths(backup_extract_path)
         if not isdir(self.extras.path):
             raise self.Error("illegal backup_extract_path: can't find '%s'" % self.extras.path)
@@ -126,12 +126,13 @@ class Restore:
         else:
             self.conf = None
 
+        self.profile_protected_paths = tuple(protected_paths)
         self.simulate = simulate
         self.rollback = Rollback.create() if rollback else None
         self.limits = conf.Limits(limits)
         self.backup_extract_path = backup_extract_path
 
-    def database(self):
+    def database(self, strict_postgresql=False):
         if not exists(self.extras.myfs) and not exists(self.extras.pgfs):
             return
 
@@ -158,9 +159,14 @@ class Restore:
                 return
 
             try:
-                pgsql.restore(self.extras.pgfs, self.limits.pgdb, callback=pgsql.cb_print())
+                if strict_postgresql:
+                    pgsql.restore(self.extras.pgfs, self.limits.pgdb, callback=pgsql.cb_print(), strict=True)
+                else:
+                    pgsql.restore(self.extras.pgfs, self.limits.pgdb, callback=pgsql.cb_print())
 
             except pgsql.Error as e:
+                if strict_postgresql:
+                    raise
                 print("SKIPPING PGSQL DATABASE RESTORE: " + str(e))
 
     def packages(self):
@@ -280,15 +286,16 @@ class Restore:
 
             print()
 
-        instance_paths = PathMap(['-' + path for path in self.INSTANCE_PATHS])
+        protected_paths = self.INSTANCE_PATHS + getattr(self, 'profile_protected_paths', ())
+        instance_paths = PathMap(['-' + path for path in protected_paths])
         instance_file = re.compile(self.INSTANCE_FILE_PATTERN)
         # An ancestor move, replacement, chmod or recursive overlay can affect
         # identity even when the identity file itself is absent from fsdelta.
-        instance_ancestors = self._ancestor_paths(self.INSTANCE_PATHS +
+        instance_ancestors = self._ancestor_paths(protected_paths +
                                                   (self.INSTANCE_FILE_DIRECTORY,))
         instance_ancestors.add(self.INSTANCE_FILE_DIRECTORY)
 
-        runtime_paths = set(self._runtime_network_paths())
+        runtime_paths = set(self._runtime_network_paths()) | set(getattr(self, 'profile_protected_paths', ()))
         runtime_protected = runtime_paths | self._ancestor_paths(runtime_paths)
         runtime_prefixes = tuple(path + '/' for path in runtime_paths)
         runtime_basenames = set(basename(path) for path in runtime_protected)

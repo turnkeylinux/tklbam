@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Exercise filesystem restore with an old archive containing Hub identity."""
 import errno
+import json
 import os
 import re
 import shlex
@@ -398,6 +399,23 @@ class RestoreIdentityTest(unittest.TestCase):
             with open(path) as stream:
                 self.assertEqual(stream.read(), 'destination:' + path[len(self.target):])
 
+    def test_opted_in_profile_protects_gate_and_recovery_paths(self):
+        gate = self.archived('/var/lib/turnkey-chatwoot-public/restore-pending')
+        ready = self.archived('/var/lib/turnkey-chatwoot-public/ready', op='d')
+        recovered = self.archived('/var/backups/turnkey-chatwoot-tklbam/recovery/state')
+        normal = self.archived('/srv/application/data')
+        self.write(os.path.join(self.archive, 'TKLBAM', 'fsdelta'), ''.join(self.changes))
+        self.write(os.path.join(self.archive, 'TKLBAM', 'fsdelta-olist'), ''.join(self.olist))
+        operation = restore.Restore(self.archive, rollback=False, protected_paths=(
+            self.path('/var/lib/turnkey-chatwoot-public'),
+            self.path('/var/backups/turnkey-chatwoot-tklbam')))
+        operation.files()
+        for path in (gate, ready, recovered):
+            with open(path) as stream:
+                self.assertTrue(stream.read().startswith('destination:'))
+        with open(normal) as stream:
+            self.assertTrue(stream.read().startswith('source:'))
+
     def test_simulation_preserves_all_bytes(self):
         protected = self.archived('/var/lib/tklbam/sub_apikey')
         ordinary = self.archived('/srv/application/data')
@@ -405,6 +423,153 @@ class RestoreIdentityTest(unittest.TestCase):
         for path in (protected, ordinary):
             with open(path) as stream:
                 self.assertTrue(stream.read().startswith('destination:'))
+
+    def test_cli_restore_context_and_strict_failure_hook_order(self):
+        hookdir = os.path.join(self.base, 'context-hooks')
+        os.mkdir(hookdir)
+        events = os.path.join(self.base, 'context-events')
+        hook = os.path.join(hookdir, 'observe')
+        self.write(hook, '#!/bin/sh\n'
+                   'printf "%s:%s:%s\\n" "$1" "$2" "$TKLBAM_RESTORE_CONTEXT" >> ' + shlex.quote(events) + '\n')
+        os.chmod(hook, 0o700)
+        self.write(os.path.join(self.archive, 'TKLBAM', 'fsdelta'), '')
+        self.write(os.path.join(self.archive, 'TKLBAM', 'fsdelta-olist'), '')
+        command = ('import sys, types; sys.path[:0] = %r; '
+                   'sys.modules["_init_sys_path"] = types.ModuleType("_init_sys_path"); '
+                   'import cmd_restore; cmd_restore.hooks.restore.restore_capabilities=lambda: {"failure_hook": True}; cmd_restore.main()') % [os.path.join(ROOT, 'lib')]
+        self.write(os.path.join(self.base, 'py3curl_wrapper.py'),
+                   'class API:\n    class APIError(Exception): pass\n')
+        env = os.environ.copy()
+        env['PYTHONPATH'] = self.base + os.pathsep + env.get('PYTHONPATH', '')
+        env.update(TKLBAM_REGISTRY=os.path.join(self.base, 'registry'),
+                   TKLBAM_CONF=os.path.join(self.base, 'conf'), TKLBAM_HOOKS=hookdir,
+                   TKLBAM_RESTORE_CONTEXT='forged')
+        args = [sys.executable, '-c', command, self.archive, '--skip-files',
+                '--skip-database', '--skip-packages', '--no-rollback', '--simulate',
+                '--limits=/srv/example -pgsql:other',
+                '--logfile=' + os.path.join(self.base, 'restore.log')]
+        subprocess.check_call(args, env=env)
+        with open(events) as stream:
+            lines = stream.read().splitlines()
+        self.assertEqual(len(lines), 3)
+        for line, stage in zip(lines, ('pre', 'inspect', 'post')):
+            prefix = 'restore:' + stage + ':'
+            self.assertTrue(line.startswith(prefix))
+            context = json.loads(line[len(prefix):])
+            self.assertEqual(context, {'version': 1, 'skip_files': True,
+                'skip_database': True, 'skip_packages': True, 'simulate': True,
+                'no_rollback': True, 'limits': ['/srv/example', '-pgsql:other']})
+        self.write(events, '')
+        with_rollback = [arg for arg in args if arg != '--no-rollback']
+        subprocess.check_call(with_rollback, env=env)
+        with open(events) as stream:
+            enabled = [json.loads(line.split(':', 2)[2]) for line in stream]
+        self.assertTrue(all(not context['no_rollback'] for context in enabled))
+        self.write(events, '')
+        # A profile can reject partial selection before touching its service.
+        effect = os.path.join(self.base, 'service-effect')
+        self.write(hook, '#!/usr/bin/env python3\n'
+                   'import json, os, sys\n'
+                   'if sys.argv[1:] == ["restore", "pre"]:\n'
+                   ' c = json.loads(os.environ["TKLBAM_RESTORE_CONTEXT"])\n'
+                   ' if c["skip_files"] or c["skip_database"] or c["limits"]: sys.exit(12)\n'
+                   ' open(' + repr(effect) + ', "w").write("touched")\n')
+        os.chmod(hook, 0o700)
+        refused = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertFalse(os.path.exists(effect))
+        self.write(hook, '#!/bin/sh\n'
+                   'printf "%s:%s:%s\\n" "$1" "$2" "$TKLBAM_RESTORE_CONTEXT" >> ' + shlex.quote(events) + '\n')
+        os.chmod(hook, 0o700)
+        # Force the opt-in strict failure through the real CLI ordering.
+        self.write(events, '')
+        command = ('import sys, types; sys.path[:0] = %r; '
+                   'sys.modules["_init_sys_path"] = types.ModuleType("_init_sys_path"); '
+                   'import cmd_restore; '
+                   'cmd_restore.hooks.restore.restore_capabilities=lambda: {"strict_postgresql": True}; '
+                   'exec("def fail(self, strict_postgresql=False):\\n assert strict_postgresql\\n raise RuntimeError(\'database failed\')"); '
+                   'cmd_restore.Restore.database=fail; cmd_restore.main()') % [os.path.join(ROOT, 'lib')]
+        args = [sys.executable, '-c', command, self.archive, '--skip-files',
+                '--skip-packages', '--no-rollback', '--simulate',
+                '--logfile=' + os.path.join(self.base, 'restore.log')]
+        result = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'database failed', result.stderr)
+        with open(events) as stream:
+            lines = stream.read().splitlines()
+        self.assertEqual([line.split(':', 2)[1] for line in lines], ['pre', 'inspect'], result.stderr.decode())
+        context = json.loads(lines[0].split(':', 2)[2])
+        self.assertTrue(context['skip_files'])
+        self.assertFalse(context['skip_database'])
+        self.assertTrue(context['skip_packages'])
+        self.assertEqual(context['limits'], [])
+        self.write(events, '')
+        opted_in = command.replace('{"strict_postgresql": True}',
+                                   '{"strict_postgresql": True, "failure_hook": True}')
+        opted_in = opted_in.replace('cmd_restore.Restore.database=fail;',
+                                   'cmd_restore.hooks.restore.failure=lambda: open(%r, "a").write("restore:failure:{}\\n"); cmd_restore.Restore.database=fail;' % events)
+        args[2] = opted_in
+        result = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertNotEqual(result.returncode, 0)
+        with open(events) as stream:
+            lines = stream.read().splitlines()
+        self.assertEqual([line.split(':', 2)[1] for line in lines], ['pre', 'inspect', 'failure'])
+        self.write(events, '')
+        args[2] = opted_in.replace('open(%r, "a").write("restore:failure:{}\\n")' % events,
+                                   'exec("raise RuntimeError(\'failure hook failed\')")')
+        result = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'database failed', result.stderr)
+        self.assertIn(b'restore failure hook failed', result.stderr)
+
+    def test_opted_in_simulation_does_not_create_rollback(self):
+        self.write(os.path.join(self.archive, 'TKLBAM', 'fsdelta'), '')
+        self.write(os.path.join(self.archive, 'TKLBAM', 'fsdelta-olist'), '')
+        self.write(os.path.join(self.base, 'py3curl_wrapper.py'),
+                   'class API:\n    class APIError(Exception): pass\n')
+        command = ("import sys, types; sys.path[:0] = %r; "
+                   "sys.modules['_init_sys_path'] = types.ModuleType('_init_sys_path'); "
+                   "import cmd_restore; "
+                   "cmd_restore.hooks.restore.restore_capabilities=lambda: {'failure_hook': True}; "
+                   "cmd_restore.hooks.restore.pre=lambda: None; "
+                   "exec(\"def checked(*a, **kw):\\n assert kw['simulate'] and not kw['rollback']\\n raise RuntimeError('checked simulation')\"); "
+                   "cmd_restore.Restore=checked; cmd_restore.main()") % [os.path.join(ROOT, 'lib')]
+        env = os.environ.copy()
+        env.update(PYTHONPATH=self.base + os.pathsep + env.get('PYTHONPATH', ''),
+                   TKLBAM_REGISTRY=os.path.join(self.base, 'registry'),
+                   TKLBAM_CONF=os.path.join(self.base, 'conf'))
+        result = subprocess.run([sys.executable, '-c', command, self.archive, '--simulate',
+                                 '--logfile=' + os.path.join(self.base, 'restore.log')],
+                                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'checked simulation', result.stderr)
+
+    def test_profile_preflight_rejects_before_rollback_allocation(self):
+        self.write(os.path.join(self.archive, 'TKLBAM', 'fsdelta'), '')
+        self.write(os.path.join(self.archive, 'TKLBAM', 'fsdelta-olist'), '')
+        self.write(os.path.join(self.base, 'py3curl_wrapper.py'),
+                   'class API:\n    class APIError(Exception): pass\n')
+        events = os.path.join(self.base, 'preflight-events')
+        command = ("import sys, types; sys.path[:0] = %r; "
+                   "sys.modules['_init_sys_path'] = types.ModuleType('_init_sys_path'); "
+                   "import cmd_restore; "
+                   "cmd_restore.hooks.restore.restore_capabilities=lambda: {'preflight_hook': True, 'failure_hook': True}; "
+                   "cmd_restore.hooks.restore.pre=lambda: None; "
+                   "cmd_restore.hooks.restore.preflight=lambda path: (_ for _ in ()).throw(RuntimeError('invalid input')); "
+                   "cmd_restore.hooks.restore.failure=lambda: open(%r, 'a').write('failure\\n'); "
+                   "cmd_restore.Restore=lambda *a, **kw: open(%r, 'a').write('rollback-created\\n'); "
+                   "cmd_restore.main()") % ([os.path.join(ROOT, 'lib')], events, events)
+        env = os.environ.copy()
+        env.update(PYTHONPATH=self.base + os.pathsep + env.get('PYTHONPATH', ''),
+                   TKLBAM_REGISTRY=os.path.join(self.base, 'registry'),
+                   TKLBAM_CONF=os.path.join(self.base, 'conf'))
+        args = [sys.executable, '-c', command, self.archive, '--simulate',
+                '--logfile=' + os.path.join(self.base, 'restore.log')]
+        result = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'invalid input', result.stderr)
+        with open(events) as stream:
+            self.assertEqual(stream.read(), 'failure\n')
 
     def test_cli_simulation_signal_overrides_environment_before_every_hook(self):
         hooks = os.path.join(self.base, 'hooks')
@@ -423,7 +588,10 @@ class RestoreIdentityTest(unittest.TestCase):
         command = ('import sys, types; sys.path[:0] = %r; '
                    'sys.modules["_init_sys_path"] = types.ModuleType("_init_sys_path"); '
                    'import cmd_restore; cmd_restore.main()') % [os.path.join(ROOT, 'lib')]
+        self.write(os.path.join(self.base, 'py3curl_wrapper.py'),
+                   'class API:\n    class APIError(Exception): pass\n')
         env = os.environ.copy()
+        env['PYTHONPATH'] = self.base + os.pathsep + env.get('PYTHONPATH', '')
         env.update(TKLBAM_REGISTRY=os.path.join(self.base, 'registry'),
                    TKLBAM_CONF=os.path.join(self.base, 'conf'), TKLBAM_HOOKS=hooks)
         for simulate in (True, False):

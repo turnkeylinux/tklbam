@@ -84,6 +84,111 @@ class ProfileHooksTest(unittest.TestCase):
         self.assertIn(text, str(error.exception))
         self.assertEqual(Executil.calls, [])
 
+    def test_capability_absent_preserves_legacy_behavior(self):
+        self.assertFalse(hooks.Hooks('restore').strict_postgresql())
+
+    def test_capability_requires_verified_exact_contents(self):
+        path = os.path.join(self.profile, 'hooks.d', 'capabilities.json')
+        with open(path, 'w') as stream:
+            stream.write('{"strict_postgresql": true}')
+        dispatcher = hooks.Hooks('restore')
+        dispatcher.PROFILE_KEYRING = KEYRING
+        with self.assertRaises(hooks.HookError):
+            dispatcher.strict_postgresql()
+        checked = []
+        original = hooks._verify_profile_hooks
+        hooks._verify_profile_hooks = lambda paths, keyring: checked.extend(paths)
+        try:
+            self.assertTrue(dispatcher.strict_postgresql())
+            self.assertEqual(checked, [path])
+            with open(path, 'w') as stream:
+                stream.write('{"strict_postgresql": true, "failure_hook": true}')
+            self.assertEqual(dispatcher.restore_capabilities(),
+                             {'strict_postgresql': True, 'failure_hook': True})
+            with open(path, 'w') as stream:
+                stream.write('{"strict_postgresql": 1}')
+            with self.assertRaises(hooks.HookError):
+                dispatcher.strict_postgresql()
+            os.chmod(path, 0o755)
+            with self.assertRaises(hooks.HookError):
+                dispatcher.strict_postgresql()
+        finally:
+            hooks._verify_profile_hooks = original
+
+    def test_orphan_capability_signature_fails_closed(self):
+        path = os.path.join(self.profile, 'hooks.d', 'capabilities.json.sig')
+        with open(path, 'w') as stream:
+            stream.write('invalid')
+        with self.assertRaises(hooks.HookError):
+            hooks.Hooks('restore').strict_postgresql()
+
+    def test_signed_operation_capabilities_require_safe_names_and_paths(self):
+        import json
+        path = os.path.join(self.profile, 'hooks.d', 'capabilities.json')
+        dispatcher = hooks.Hooks('restore')
+        original = hooks._verify_profile_hooks
+        hooks._verify_profile_hooks = lambda paths, keyring: None
+        try:
+            for value in ({'operation_lock': '../escape'}, {'operation_lock': ''},
+                          {'protected_paths': ['/var/lib/../etc']},
+                          {'protected_paths': ['/']}, {'protected_paths': []},
+                          {'protected_paths': ['/safe', '/safe']}):
+                with open(path, 'w') as stream:
+                    json.dump(value, stream)
+                with self.assertRaises(hooks.HookError):
+                    dispatcher.profile_capabilities()
+            with open(path, 'w') as stream:
+                json.dump({'operation_lock': 'chatwoot',
+                           'protected_paths': ['/var/lib/turnkey-chatwoot-public']}, stream)
+            self.assertEqual(dispatcher.profile_capabilities()['operation_lock'], 'chatwoot')
+        finally:
+            hooks._verify_profile_hooks = original
+
+    def test_opted_in_operation_lock_serializes_backup_and_restore(self):
+        backup = hooks.Hooks('backup'); restore = hooks.Hooks('restore')
+        backup.OPERATION_LOCK_DIR = restore.OPERATION_LOCK_DIR = self.base
+        caps = {'operation_lock': 'chatwoot'}
+        first = backup.acquire_operation_lock(caps)
+        try:
+            with self.assertRaises(hooks.HookError):
+                restore.acquire_operation_lock(caps)
+            other = restore.acquire_operation_lock({'operation_lock': 'other-app'})
+            os.close(other)
+        finally:
+            os.close(first)
+        again = restore.acquire_operation_lock(caps)
+        os.close(again)
+        self.assertIsNone(backup.acquire_operation_lock({}))
+
+    def test_preflight_is_profile_only_and_restores_working_directory(self):
+        profile = self.signed_hook()
+        self.local_hook()
+        dispatcher = hooks.Hooks('restore')
+        dispatcher.LOCAL_HOOKS = self.local
+        dispatcher.PROFILE_KEYRING = KEYRING
+        cwd = os.getcwd()
+        dispatcher.preflight(self.base)
+        self.assertEqual(os.getcwd(), cwd)
+        self.assertEqual(Executil.calls, [(profile, ('restore', 'preflight'))])
+
+    def test_backup_failure_phase_excludes_legacy_local_hooks(self):
+        profile = self.signed_hook()
+        self.local_hook()
+        dispatcher = hooks.Hooks('backup')
+        dispatcher.LOCAL_HOOKS = self.local
+        dispatcher.PROFILE_KEYRING = KEYRING
+        dispatcher.failure()
+        self.assertEqual(Executil.calls, [(profile, ('backup', 'failure'))])
+
+    def test_failure_phase_excludes_legacy_local_hooks(self):
+        profile = self.signed_hook()
+        self.local_hook()
+        dispatcher = hooks.Hooks('restore')
+        dispatcher.LOCAL_HOOKS = self.local
+        dispatcher.PROFILE_KEYRING = KEYRING
+        dispatcher.failure()
+        self.assertEqual(Executil.calls, [(profile, ('restore', 'failure'))])
+
     def test_actual_official_legacy_hook_validates_once_before_local_then_profile(self):
         profile = self.signed_hook()
         local = self.local_hook()
