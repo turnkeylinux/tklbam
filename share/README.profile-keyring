@@ -10,7 +10,13 @@ parent, overlays/turnkey.d/apt/etc/apt/trusted.gpg.d/turnkey.gpg,
 Git blob adf0eab081b2f9c8557ca1694637c6d6bd5ce06e.
 SHA256: d7f0b51c3a1fb13ea4e3553b2e09b5b5defa0770466516a68047ab337b4df59c
 
-This certificate authenticates existing signed profile hooks. The certificate
+It also contains the TurnKey Trixie image release public certificate, used to
+authenticate current profile hooks:
+
+Primary: DEE90D9970AE35D55B7C6C2DC6D254B76A9D9430
+Signing subkey: 21FCE5FF2EC641318D9EA8F7D9FC75C29D0A033B
+
+The historical certificate authenticates existing signed profile hooks. It
 expired on 2023-08-12. Historical signatures remain verifiable using gpgv,
 preserving TKLBAM's established signature-verification behavior. This package
 does not renew the certificate or re-sign profiles.
