@@ -10,7 +10,7 @@
 # the License, or (at your option) any later version.
 #
 """
-List backup records
+List backups with stored data
 
 By default uses a built-in format, unless a user-specified format is specified.
 
@@ -110,7 +110,7 @@ def main():
         format = None
 
     hb = hub_backups()
-    hbrs = hb.list_backups()
+    hbrs = [record for record in hb.list_backups() if record.size > 0]
 
     if format:
         format = Formatter(format)

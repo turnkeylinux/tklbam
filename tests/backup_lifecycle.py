@@ -10,6 +10,10 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
+from datetime import datetime
+from io import StringIO
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, 'lib')]
@@ -365,6 +369,47 @@ class ScheduledBackupTests(unittest.TestCase):
                           'inprogress/True', 'inprogress/False'],
                          self.run_child('relink-upload', 1))
 
+    def test_failed_upload_clears_progress_and_preserves_resume(self):
+        self.assertEqual(['scheduled credentials', 'profile', 'record/create',
+                          'inprogress/True', 'upload', 'inprogress/False'],
+                         self.run_child('upload-failure', 1))
+        self.assertTrue(os.path.exists(os.path.join(self.path, 'registry', 'backup-resume')))
+
+    def test_termination_clears_progress_and_preserves_resume(self):
+        self.assertEqual(['scheduled credentials', 'profile', 'record/create',
+                          'inprogress/True', 'upload', 'inprogress/False'],
+                         self.run_child('terminate-upload', 128 + signal.SIGTERM))
+        self.assertTrue(os.path.exists(os.path.join(self.path, 'registry', 'backup-resume')))
+        with open(os.path.join(self.path, 'duplicity-pid')) as stream:
+            child_pid = int(stream.read())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child_pid, 0)
+
+    def test_post_hook_failure_still_reports_the_uploaded_archive(self):
+        self.assertEqual(['scheduled credentials', 'profile', 'record/create',
+                          'inprogress/True', 'upload', 'upload', 'inprogress/False', 'updated'],
+                         self.run_child('post-failure', 1))
+
+
+class BackupListTests(unittest.TestCase):
+    def test_list_formats_skip_empty_records_and_keep_small_backups(self):
+        import cmd_list
+        from utils import AttrDict
+
+        records = [
+            AttrDict(backup_id=44, size=0, key='', profile_id='empty', updated=None,
+                     created=datetime(2026, 12, 2), label='Aborted'),
+            AttrDict(backup_id=46, size=1, key='', profile_id='empty', updated=None,
+                     created=datetime(2026, 12, 2), label='Small backup'),
+        ]
+        for args, expected in (([], '0.01'), (['%id %size %label'], '46 1 Small backup')):
+            with self.subTest(args=args), redirect_stdout(StringIO()) as output:
+                with patch.object(cmd_list, 'hub_backups') as hub, patch.object(sys, 'argv', ['tklbam-list'] + args):
+                    hub.return_value.list_backups.return_value = records
+                    cmd_list.main()
+                self.assertNotIn('Aborted', output.getvalue())
+                self.assertIn(expected, output.getvalue())
+
 
 def scheduled_child(mode, path):
     import cmd_backup as command
@@ -505,9 +550,33 @@ def scheduled_child(mode, path):
     command.hooks.backup.pre = lambda: None
     command.hooks.backup.inspect = inspect
     command.hooks.backup.post = lambda: None
+    if mode == 'post-failure':
+        def fail_post():
+            raise RuntimeError('synthetic post-hook failure')
+        command.hooks.backup.post = fail_post
+
+    run_duplicity = command.duplicity.Duplicity.run
+    if mode == 'terminate-upload':
+        child_command = os.path.join(path, 'duplicity-fixture')
+        with open(child_command, 'w') as stream:
+            stream.write(
+                '#!' + sys.executable + '\n'
+                'import os, signal, time\n'
+                'with open(' + repr(os.path.join(path, 'duplicity-pid')) + ', "w") as stream:\n'
+                '    stream.write(str(os.getpid()))\n'
+                'os.kill(os.getppid(), signal.SIGTERM)\n'
+                'time.sleep(30)\n'
+            )
+        os.chmod(child_command, 0o700)
+
     def upload(duplicity, *args, **kwargs):
         assert duplicity.command[-1] == target, duplicity.command
         event('upload')
+        if mode == 'upload-failure':
+            raise RuntimeError('synthetic upload failure')
+        if mode == 'terminate-upload':
+            duplicity.command[0] = child_command
+            run_duplicity(duplicity, *args, **kwargs)
 
     command.duplicity.Duplicity.run = upload
     sys.argv = ['tklbam-backup', '--skip-files', '--skip-database', '--skip-packages']

@@ -152,7 +152,16 @@ class Duplicity:
         log("\n * self.command: " + str(self.command))
         try:
             child = Popen(self.command, env=env)
-            exitcode = child.wait()
+            try:
+                exitcode = child.wait()
+            except BaseException:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except TimeoutExpired:
+                    child.kill()
+                    child.wait()
+                raise
         finally:
             # must outlive the child, but not this call
             if aws_config and exists(aws_config):

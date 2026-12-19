@@ -140,6 +140,7 @@ import getopt
 import hashlib
 
 import re
+import signal
 import time
 import shutil
 import tempfile
@@ -188,6 +189,9 @@ def usage(e=None):
 
 def warn(e):
     print("warning: " + str(e), file=sys.stderr)
+
+def interrupt_backup(signum, frame):
+    raise SystemExit(128 + signum)
 
 def fatal(e):
     print("error: " + str(e), file=sys.stderr)
@@ -405,6 +409,7 @@ def main():
         warn("s3-parallel-uploads > volsize / 5 (minimum upload chunk is 5MB)")
 
     credentials = None
+    record = None
     def check_schedule():
         if opt_scheduled:
             try:
@@ -547,20 +552,26 @@ def main():
             trap = None
 
         def backup_inprogress(value):
-            if dump_path or opt_simulate:
-                return
-            inprogress_record = record if opt_scheduled else registry.hbr
-            if inprogress_record and inprogress_record.address == conf.address:
+            if record:
                 try:
-                    hb.set_backup_inprogress(inprogress_record.backup_id, value)
+                    hb.set_backup_inprogress(record.backup_id, value)
                 except hb.Error as e:
-                    warn("can't update Hub of backup %s: %s" % ("in progress" if value else "completed", str(e)))
+                    warn("could not mark the Hub backup %s: %s" % (
+                        "in progress" if value else "idle", e))
 
         started = False
+        archive_uploaded = False
+        signal_handlers = {}
         profile_lock = None
         capabilities = {}
         hook_started = False
         try:
+            if record:
+                for signum in (signal.SIGTERM, signal.SIGHUP):
+                    previous = signal.getsignal(signum)
+                    if previous != signal.SIG_IGN:
+                        signal_handlers[signum] = previous
+                        signal.signal(signum, interrupt_backup)
             check_schedule()
             started = True
             backup_inprogress(True)
@@ -582,6 +593,7 @@ def main():
                 check_schedule()
                 uploader(raw_upload_path, target, force_cleanup=not opt_resume, dry_run=opt_simulate, debug=opt_debug,
                          log=_print)
+                archive_uploaded = True
 
             else:
                 capabilities = hooks.backup.profile_capabilities()
@@ -630,6 +642,7 @@ def main():
                     check_schedule()
                     uploader('/', target, force_cleanup=not b.resume, dry_run=opt_simulate, debug=opt_debug,
                              log=_print)
+                    archive_uploaded = True
 
                 hooks.backup.post()
 
@@ -652,17 +665,25 @@ def main():
             raise
 
         finally:
-            if profile_lock is not None:
-                os.close(profile_lock)
-            if simulate_path:
-                shutil.rmtree(simulate_path)
-            if started:
-                backup_inprogress(False)
-            if trap:
-                sys.stdout.flush()
-                sys.stderr.flush()
-
-                trap.close()
+            try:
+                if started:
+                    backup_inprogress(False)
+                if archive_uploaded and record:
+                    try:
+                        hb.updated_backup(conf.address)
+                    except hb.Error as e:
+                        warn("archive uploaded, but the Hub could not refresh the backup: %s" % e)
+            finally:
+                for signum, previous in signal_handlers.items():
+                    signal.signal(signum, previous)
+                if profile_lock is not None:
+                    os.close(profile_lock)
+                if simulate_path:
+                    shutil.rmtree(simulate_path)
+                if trap:
+                    sys.stdout.flush()
+                    sys.stderr.flush()
+                    trap.close()
 
     if not opt_verbose and trap:
         # print only the summary
@@ -675,12 +696,6 @@ def main():
     check_schedule()
     if not opt_simulate:
         registry.backup_resume_conf = None
-
-    if not (opt_simulate or dump_path):
-        try:
-            hb.updated_backup(conf.address)
-        except:
-            pass
 
     if not opt_simulate:
         print("\nTIP: test your backups with a trial restore BEFORE something bad happens.")

@@ -232,7 +232,7 @@ def get_backup_record(arg):
 
     # treat our argument as a pattern
     matches = [ hbr for hbr in hb.list_backups()
-                if re.search(arg, hbr.label, re.IGNORECASE) ]
+                if hbr.size > 0 and re.search(arg, hbr.label, re.IGNORECASE) ]
 
     if not matches:
         raise Error("'%s' doesn't match any backup labels" % arg)
