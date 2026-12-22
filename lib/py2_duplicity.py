@@ -84,6 +84,7 @@ class Duplicity:
 
         opts = [ "--%s=%s" % (key, val) for key, val in opts ]
         self.command = [DUPLICITY] + opts + list(args)
+        self._s3_backup = args[0] == "backup" and args[-1].startswith("s3://")
 
     def run(self, passphrase, creds=None, debug=False, log=None):
         sys.stdout.flush()
@@ -127,6 +128,12 @@ class Duplicity:
 
                 aws_config = _write_aws_config()
                 env['AWS_CONFIG_FILE'] = aws_config
+
+                # The role config replaces ~/.aws/config. If UploadPart replies
+                # omit CRC32, s3transfer cannot supply it at multipart completion.
+                # Skip optional request checksums only for these uploads.
+                if self._s3_backup:
+                    env.setdefault('AWS_REQUEST_CHECKSUM_CALCULATION', 'when_required')
 
         env['PASSPHRASE'] = passphrase
 

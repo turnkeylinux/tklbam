@@ -61,6 +61,44 @@ class TargetTest(unittest.TestCase):
 
 
 class DuplicityProcessTest(unittest.TestCase):
+    @patch.dict(os.environ, {}, clear=True)
+    @patch.object(duplicity, 'iamroot', return_value=False)
+    @patch.object(duplicity, 'Popen')
+    def test_role_s3_upload_checksum_default(self, popen, iamroot):
+        popen.return_value.wait.return_value = 0
+        target = Target('s3://s3.amazonaws.com/example/prefix',
+                        SimpleNamespace(type='iamrole'), 'pass')
+        duplicity.Uploader()('/source', target)
+        cleanup, backup = popen.call_args_list
+        key = 'AWS_REQUEST_CHECKSUM_CALCULATION'
+        self.assertNotIn(key, cleanup.kwargs['env'])
+        self.assertEqual(backup.kwargs['env'][key], 'when_required')
+        self.assertNotIn('AWS_RESPONSE_CHECKSUM_VALIDATION', backup.kwargs['env'])
+        self.assertNotIn(key, os.environ)
+        self.assertFalse(os.path.exists(backup.kwargs['env']['AWS_CONFIG_FILE']))
+
+        os.environ[key] = 'when_supported'
+        duplicity.Uploader()('/source', target, force_cleanup=False)
+        self.assertEqual(popen.call_args.kwargs['env'][key], 'when_supported')
+
+    @patch.dict(os.environ, {}, clear=True)
+    @patch.object(duplicity, 'iamroot', return_value=False)
+    @patch.object(duplicity, 'Popen')
+    def test_other_commands_keep_checksum_defaults(self, popen, iamroot):
+        popen.return_value.wait.return_value = 0
+        role = SimpleNamespace(type='iamrole')
+        user = SimpleNamespace(type='iamuser', accesskey='key', secretkey='secret', sessiontoken='')
+        for args, creds in (
+                (('restore', 's3://example/prefix', '/dest'), role),
+                (('backup', '/source', 'file:///dest'), role),
+                (('backup', '/source', 's3://example/prefix'), user),
+                (('backup', '/source', 's3://example/prefix'), None)):
+            with self.subTest(args=args, credential_type=getattr(creds, 'type', None)):
+                duplicity.Duplicity(*args).run('pass', creds)
+                env = popen.call_args.kwargs['env']
+                self.assertNotIn('AWS_REQUEST_CHECKSUM_CALCULATION', env)
+                self.assertNotIn('AWS_RESPONSE_CHECKSUM_VALIDATION', env)
+
     def test_role_config_cleanup_on_failure(self):
         seen = {}
 

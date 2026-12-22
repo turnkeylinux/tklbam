@@ -198,6 +198,17 @@ Resolution order for configurable options:
 
 3) built-in default (lowest precedence)
 
+S3 UPLOAD CHECKSUMS
+===================
+
+For S3 backups using a Hub IAM role, TKLBAM gives Duplicity a temporary AWS
+config file for refreshing credentials. It sets
+``AWS_REQUEST_CHECKSUM_CALCULATION=when_required`` by default so multipart
+uploads can finish when part responses omit the checksum. To opt into
+optional upload checksums, set ``AWS_REQUEST_CHECKSUM_CALCULATION=when_supported``
+in the environment before running TKLBAM. Download checksum validation is
+unchanged.
+
 USAGE EXAMPLES
 ==============
 
